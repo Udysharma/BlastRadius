@@ -1,0 +1,29 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.app_role",
+          "type": "aws_iam_role",
+          "name": "app_role",
+          "values": {
+            "name": "app_role",
+            "arn": "arn:aws:iam::123456789012:role/app_role",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ec2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.app_role_iam_helper",
+          "type": "aws_iam_role_policy",
+          "name": "iam_helper",
+          "values": {
+            "role": "app_role",
+            "name": "iam_helper",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"iam:AttachRolePolicy\", \"Resource\": \"arn:aws:iam::123456789012:role/app_role\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

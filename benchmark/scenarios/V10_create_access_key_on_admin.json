@@ -1,0 +1,47 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_user.admin_user",
+          "type": "aws_iam_user",
+          "name": "admin_user",
+          "values": {
+            "name": "admin_user",
+            "arn": "arn:aws:iam::123456789012:user/admin_user"
+          }
+        },
+        {
+          "address": "aws_iam_user_policy.admin_user_adm",
+          "type": "aws_iam_user_policy",
+          "name": "adm",
+          "values": {
+            "user": "admin_user",
+            "name": "adm",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_user.support",
+          "type": "aws_iam_user",
+          "name": "support",
+          "values": {
+            "name": "support",
+            "arn": "arn:aws:iam::123456789012:user/support"
+          }
+        },
+        {
+          "address": "aws_iam_user_policy.support_key_mgr",
+          "type": "aws_iam_user_policy",
+          "name": "key_mgr",
+          "values": {
+            "user": "support",
+            "name": "key_mgr",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"iam:CreateAccessKey\", \"Resource\": \"arn:aws:iam::123456789012:user/admin_user\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

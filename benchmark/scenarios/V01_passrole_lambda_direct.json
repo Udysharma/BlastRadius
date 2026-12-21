@@ -1,0 +1,48 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.admin_exec",
+          "type": "aws_iam_role",
+          "name": "admin_exec",
+          "values": {
+            "name": "admin_exec",
+            "arn": "arn:aws:iam::123456789012:role/admin_exec",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"lambda.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.admin_exec_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "admin_exec_attach",
+          "values": {
+            "role": "admin_exec",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"
+          }
+        },
+        {
+          "address": "aws_iam_role.dev",
+          "type": "aws_iam_role",
+          "name": "dev",
+          "values": {
+            "name": "dev",
+            "arn": "arn:aws:iam::123456789012:role/dev",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::123456789012:root\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.dev_deploy",
+          "type": "aws_iam_role_policy",
+          "name": "deploy",
+          "values": {
+            "role": "dev",
+            "name": "deploy",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"iam:PassRole\", \"lambda:CreateFunction\", \"lambda:InvokeFunction\"], \"Resource\": \"*\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

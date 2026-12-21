@@ -1,0 +1,28 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.auditor",
+          "type": "aws_iam_role",
+          "name": "auditor",
+          "values": {
+            "name": "auditor",
+            "arn": "arn:aws:iam::123456789012:role/auditor",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::123456789012:root\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.auditor_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "auditor_attach",
+          "values": {
+            "role": "auditor",
+            "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess"
+          }
+        }
+      ]
+    }
+  }
+}

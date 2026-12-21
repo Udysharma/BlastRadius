@@ -1,0 +1,40 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_policy.s3_only_boundary",
+          "type": "aws_iam_policy",
+          "name": "s3_only_boundary",
+          "values": {
+            "name": "s3_only_boundary",
+            "arn": "arn:aws:iam::123456789012:policy/s3_only_boundary",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:ListBucket\"], \"Resource\": \"*\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role.sandbox_role",
+          "type": "aws_iam_role",
+          "name": "sandbox_role",
+          "values": {
+            "name": "sandbox_role",
+            "arn": "arn:aws:iam::123456789012:role/sandbox_role",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ec2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+            "permissions_boundary": "arn:aws:iam::123456789012:policy/s3_only_boundary"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.sandbox_role_broad_but_bounded",
+          "type": "aws_iam_role_policy",
+          "name": "broad_but_bounded",
+          "values": {
+            "role": "sandbox_role",
+            "name": "broad_but_bounded",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"iam:AttachRolePolicy\", \"s3:*\"], \"Resource\": \"*\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

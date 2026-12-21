@@ -1,0 +1,48 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.glue_admin",
+          "type": "aws_iam_role",
+          "name": "glue_admin",
+          "values": {
+            "name": "glue_admin",
+            "arn": "arn:aws:iam::123456789012:role/glue_admin",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"glue.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.glue_admin_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "glue_admin_attach",
+          "values": {
+            "role": "glue_admin",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"
+          }
+        },
+        {
+          "address": "aws_iam_role.data_dev",
+          "type": "aws_iam_role",
+          "name": "data_dev",
+          "values": {
+            "name": "data_dev",
+            "arn": "arn:aws:iam::123456789012:role/data_dev",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::123456789012:root\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.data_dev_glue",
+          "type": "aws_iam_role_policy",
+          "name": "glue",
+          "values": {
+            "role": "data_dev",
+            "name": "glue",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"iam:PassRole\", \"glue:CreateDevEndpoint\"], \"Resource\": \"*\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "Records": [
+    {
+      "eventTime": "2026-12-20T10:15:00Z",
+      "eventSource": "lambda.amazonaws.com",
+      "eventName": "ListFunctions",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::123456789012:assumed-role/ci-helper-role/deploy-job"
+      }
+    },
+    {
+      "eventTime": "2026-12-20T10:15:04Z",
+      "eventSource": "lambda.amazonaws.com",
+      "eventName": "GetFunction",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::123456789012:assumed-role/ci-helper-role/deploy-job"
+      },
+      "resources": [
+        {
+          "ARN": "arn:aws:lambda:us-east-1:123456789012:function:payments-worker"
+        }
+      ]
+    },
+    {
+      "eventTime": "2026-12-20T10:15:10Z",
+      "eventSource": "s3.amazonaws.com",
+      "eventName": "GetObject",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::123456789012:assumed-role/ci-helper-role/deploy-job"
+      },
+      "resources": [
+        {
+          "ARN": "arn:aws:s3:::acme-deploy-artifacts/payments-worker.zip"
+        }
+      ]
+    },
+    {
+      "eventTime": "2026-12-20T10:15:12Z",
+      "eventSource": "logs.amazonaws.com",
+      "eventName": "PutLogEvents",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::123456789012:assumed-role/ci-helper-role/deploy-job"
+      }
+    },
+    {
+      "eventTime": "2026-12-20T10:16:00Z",
+      "eventSource": "iam.amazonaws.com",
+      "eventName": "PassRole",
+      "errorCode": "AccessDenied",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::123456789012:assumed-role/ci-helper-role/deploy-job"
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_user.intern",
+          "type": "aws_iam_user",
+          "name": "intern",
+          "values": {
+            "name": "intern",
+            "arn": "arn:aws:iam::123456789012:user/intern"
+          }
+        },
+        {
+          "address": "aws_iam_user_policy.intern_self_edit",
+          "type": "aws_iam_user_policy",
+          "name": "self_edit",
+          "values": {
+            "user": "intern",
+            "name": "self_edit",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"iam:PutUserPolicy\", \"Resource\": \"arn:aws:iam::123456789012:user/intern\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

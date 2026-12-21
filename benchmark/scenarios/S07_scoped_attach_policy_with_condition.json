@@ -1,0 +1,29 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.self_service",
+          "type": "aws_iam_role",
+          "name": "self_service",
+          "values": {
+            "name": "self_service",
+            "arn": "arn:aws:iam::123456789012:role/self_service",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ec2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.self_service_conditional_attach",
+          "type": "aws_iam_role_policy",
+          "name": "conditional_attach",
+          "values": {
+            "role": "self_service",
+            "name": "conditional_attach",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"iam:AttachRolePolicy\", \"Resource\": \"arn:aws:iam::123456789012:role/self_service\", \"Condition\": {\"ArnEquals\": {\"iam:PolicyARN\": \"arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess\"}}}]}"
+          }
+        }
+      ]
+    }
+  }
+}

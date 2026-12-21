@@ -1,0 +1,28 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.vendor_role",
+          "type": "aws_iam_role",
+          "name": "vendor_role",
+          "values": {
+            "name": "vendor_role",
+            "arn": "arn:aws:iam::123456789012:role/vendor_role",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"*\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.vendor_role_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "vendor_role_attach",
+          "values": {
+            "role": "vendor_role",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"
+          }
+        }
+      ]
+    }
+  }
+}

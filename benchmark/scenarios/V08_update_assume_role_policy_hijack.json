@@ -1,0 +1,47 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.breakglass_admin",
+          "type": "aws_iam_role",
+          "name": "breakglass_admin",
+          "values": {
+            "name": "breakglass_admin",
+            "arn": "arn:aws:iam::123456789012:role/breakglass_admin",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::123456789012:user/ciso\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.breakglass_admin_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "breakglass_admin_attach",
+          "values": {
+            "role": "breakglass_admin",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"
+          }
+        },
+        {
+          "address": "aws_iam_user.contractor",
+          "type": "aws_iam_user",
+          "name": "contractor",
+          "values": {
+            "name": "contractor",
+            "arn": "arn:aws:iam::123456789012:user/contractor"
+          }
+        },
+        {
+          "address": "aws_iam_user_policy.contractor_trust_edit",
+          "type": "aws_iam_user_policy",
+          "name": "trust_edit",
+          "values": {
+            "user": "contractor",
+            "name": "trust_edit",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"iam:UpdateAssumeRolePolicy\", \"Resource\": \"arn:aws:iam::123456789012:role/breakglass_admin\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}
