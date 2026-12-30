@@ -1,0 +1,1445 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BlastRadius — IAM Attack-Path Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f1217;
+      --bg-panel: #161b22;
+      --bg-elev: #1d242e;
+      --border: #2a3340;
+      --text: #e6edf3;
+      --muted: #8b98a8;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --crit: #ef4444;
+      --crit-soft: rgba(239, 68, 68, 0.15);
+      --high: #f97316;
+      --high-soft: rgba(249, 115, 22, 0.15);
+      --med: #eab308;
+      --med-soft: rgba(234, 179, 8, 0.14);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --edge-idle: #475569;
+      --node-bg: #1f2733;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      --radius: 8px;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6f9;
+      --bg-panel: #ffffff;
+      --bg-elev: #eef1f5;
+      --border: #d5dce5;
+      --text: #141a23;
+      --muted: #5a6778;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --crit-soft: rgba(239, 68, 68, 0.1);
+      --high-soft: rgba(249, 115, 22, 0.1);
+      --med-soft: rgba(234, 179, 8, 0.14);
+      --ok-soft: rgba(34, 197, 94, 0.12);
+      --edge-idle: #94a3b8;
+      --node-bg: #f8fafc;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .brand-mark {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      background: var(--crit-soft);
+      border: 1px solid var(--crit);
+      display: grid;
+      place-items: center;
+      color: var(--crit);
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .pill.crit { color: var(--crit); border-color: var(--crit); background: var(--crit-soft); }
+    .pill.high { color: var(--high); border-color: var(--high); background: var(--high-soft); }
+    .pill.med { color: var(--med); border-color: var(--med); background: var(--med-soft); }
+    .pill.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+    .pill.accent { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 290px minmax(0, 1fr);
+      min-height: calc(100vh - 53px);
+    }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+
+    aside {
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 8px 0;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    select, input[type="text"], input[type="number"], textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-family: var(--sans);
+      font-size: 13px;
+    }
+    textarea {
+      font-family: var(--mono);
+      font-size: 12px;
+      resize: vertical;
+      min-height: 110px;
+    }
+    select:focus, input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: var(--sans);
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button.sm { padding: 4px 9px; font-size: 12px; }
+    button.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row.wrap { flex-wrap: wrap; }
+    .row.between { justify-content: space-between; }
+
+    main {
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 8px 14px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .tab:hover { color: var(--text); border-color: transparent; }
+    .tab.active {
+      background: transparent;
+      color: var(--text);
+      border-bottom-color: var(--accent);
+    }
+    .tab-pane { display: none; flex-direction: column; gap: 16px; }
+    .tab-pane.active { display: flex; }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .kpi {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 22px; font-weight: 700; margin-top: 4px; font-family: var(--mono); }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .card-head {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--bg-elev);
+    }
+    .card-head h2 { margin: 0; font-size: 13px; font-weight: 700; }
+    .card-body { padding: 14px; }
+
+    .graph-wrap {
+      position: relative;
+      height: 360px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .graph-wrap svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    .graph-wrap svg:active { cursor: grabbing; }
+    .graph-empty {
+      height: 100%;
+      display: grid;
+      place-items: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .inspector {
+      border-top: 1px solid var(--border);
+      padding: 10px 14px;
+      font-size: 12px;
+      background: var(--bg-panel);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      min-height: 40px;
+    }
+
+    .finding-list { display: flex; flex-direction: column; gap: 10px; }
+    .finding {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .finding.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .finding-head {
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+    }
+    .finding-head:hover { background: var(--bg-elev); }
+    .finding-title { font-weight: 600; flex: 1; min-width: 0; }
+    .finding-body {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .finding.open .finding-body { display: flex; }
+
+    .step-item {
+      padding: 7px 10px;
+      border-left: 3px solid var(--accent);
+      background: var(--bg-panel);
+      border-radius: 0 4px 4px 0;
+    }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+
+    pre.code {
+      margin: 0;
+      padding: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow: auto;
+      max-height: 380px;
+      white-space: pre;
+    }
+
+    .bar-track {
+      height: 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 6px 0;
+    }
+    .bar-fill { height: 100%; background: var(--ok); transition: width 0.25s; }
+
+    .chip-list { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .chip.kept { color: var(--ok); border-color: rgba(34,197,94,0.45); background: var(--ok-soft); }
+    .chip.removed { color: var(--crit); border-color: rgba(239,68,68,0.4); background: var(--crit-soft); }
+
+    .error-banner {
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--crit);
+      background: var(--crit-soft);
+      color: var(--crit);
+      font-size: 13px;
+      display: none;
+    }
+    .error-banner.show { display: block; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 820px) { .grid-2 { grid-template-columns: 1fr; } }
+    .file-btn {
+      display: inline-block;
+      font-size: 12px;
+      color: var(--accent);
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    input[type="file"] { display: none; }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: var(--bg-elev);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s;
+      z-index: 50;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-mark">BR</div>
+      <span>BlastRadius</span>
+      <span class="pill" id="versionPill">v0.1.0</span>
+    </div>
+    <div class="header-meta">
+      <span class="pill accent" id="hostPill">local</span>
+      <button class="sm" id="themeToggle" type="button">Light mode</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <div>
+        <h3 class="section-title">Terraform Plan Source</h3>
+        <label for="scenarioSelect">Bundled examples &amp; scenarios</label>
+        <select id="scenarioSelect"></select>
+        <div class="row between" style="margin-top:8px;">
+          <label class="file-btn" for="planFile">Upload .json file</label>
+          <input id="planFile" type="file" accept=".json,application/json">
+          <button class="sm" type="button" id="toggleCustomPlan">Paste JSON</button>
+        </div>
+        <div id="customPlanBox" style="display:none; margin-top:8px;">
+          <textarea id="customPlanText" placeholder='{"planned_values": {"root_module": {"resources": [...]}}}'></textarea>
+        </div>
+      </div>
+
+      <div>
+        <label for="maxHopsInput">Max attack-path hops</label>
+        <input id="maxHopsInput" type="number" min="1" max="12" value="6">
+      </div>
+
+      <button class="primary" type="button" id="runScanBtn">Run Attack-Path Scan</button>
+
+      <div style="border-top:1px solid var(--border); padding-top:12px;">
+        <h3 class="section-title">Quick Filters</h3>
+        <div class="row wrap" id="severityFilters">
+          <button class="sm active" data-sev="ALL" type="button">All</button>
+          <button class="sm" data-sev="CRITICAL" type="button">Critical</button>
+          <button class="sm" data-sev="HIGH" type="button">High</button>
+          <button class="sm" data-sev="MEDIUM" type="button">Medium</button>
+        </div>
+        <label for="searchInput" style="margin-top:10px;">Search principal, technique, MITRE</label>
+        <input id="searchInput" type="text" placeholder="e.g. PASSROLE, alice, T1098">
+      </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:12px; margin-top:auto;">
+        <h3 class="section-title">Active Snapshot</h3>
+        <div id="sidebarSummary" class="muted" style="font-size:12px;">No scan loaded yet.</div>
+      </div>
+    </aside>
+
+    <main>
+      <div id="errorBanner" class="error-banner"></div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="overview" type="button">Overview &amp; Graph</button>
+        <button class="tab" data-tab="shrink" type="button">Policy Shrinker</button>
+        <button class="tab" data-tab="diff" type="button">Plan Diff</button>
+        <button class="tab" data-tab="exports" type="button">Exports</button>
+      </div>
+
+      <!-- TAB 1: OVERVIEW & GRAPH -->
+      <section class="tab-pane active" id="tab-overview">
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Status</div>
+            <div class="kpi-val" id="kpiStatus">—</div>
+            <div class="kpi-sub" id="kpiAccount">Account —</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Attack Paths</div>
+            <div class="kpi-val" id="kpiPaths">0</div>
+            <div class="kpi-sub" id="kpiSevBreakdown">0 crit / 0 high / 0 med</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Principals / Policies</div>
+            <div class="kpi-val" id="kpiPrincipals">0 / 0</div>
+            <div class="kpi-sub" id="kpiGraphSize">0 nodes, 0 edges</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Scan Runtime</div>
+            <div class="kpi-val" id="kpiRuntime">—</div>
+            <div class="kpi-sub">Offline NetworkX engine</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>IAM Attack-Path Graph</h2>
+            <div class="row wrap">
+              <button class="sm active" id="graphOnlyPathsBtn" type="button">Attack paths only</button>
+              <button class="sm" id="graphAllBtn" type="button">All nodes</button>
+              <button class="sm" id="zoomOutBtn" type="button">-</button>
+              <button class="sm" id="zoomInBtn" type="button">+</button>
+              <button class="sm" id="zoomResetBtn" type="button">Reset</button>
+            </div>
+          </div>
+          <div class="graph-wrap" id="graphWrap">
+            <div class="graph-empty">Run a scan to visualize IAM relationships and escalation paths.</div>
+          </div>
+          <div class="inspector" id="nodeInspector">
+            <span class="muted">Click any node or finding to inspect its ARN, policies, and escalation hops. Drag to pan, scroll to zoom.</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Findings <span class="muted" id="findingsCount">(0)</span></h2>
+            <button class="sm" id="clearPathHighlightBtn" type="button" style="display:none;">Clear highlight</button>
+          </div>
+          <div class="card-body">
+            <div id="findingList" class="finding-list">
+              <div class="muted">No findings loaded.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: POLICY SHRINKER -->
+      <section class="tab-pane" id="tab-shrink">
+        <div class="card">
+          <div class="card-head"><h2>CloudTrail-Driven Least-Privilege Shrinker</h2></div>
+          <div class="card-body">
+            <div class="grid-2">
+              <div>
+                <label for="shrinkPrincipalSelect">Target principal (from current plan)</label>
+                <select id="shrinkPrincipalSelect"></select>
+              </div>
+              <div>
+                <label for="ctSelect">CloudTrail log source</label>
+                <select id="ctSelect"></select>
+              </div>
+            </div>
+            <div class="row between" style="margin-top:10px;">
+              <label class="file-btn" for="ctFile">Upload CloudTrail .json</label>
+              <input id="ctFile" type="file" accept=".json,application/json">
+              <button class="sm" type="button" id="toggleCustomCt">Paste CloudTrail JSON</button>
+            </div>
+            <div id="customCtBox" style="display:none; margin-top:8px;">
+              <textarea id="customCtText" placeholder='{"Records": [{"eventSource": "s3.amazonaws.com", "eventName": "GetObject", ...}]}'></textarea>
+            </div>
+            <div style="margin-top:12px;">
+              <button class="primary" type="button" id="runShrinkBtn">Shrink Policies &amp; Verify</button>
+            </div>
+          </div>
+        </div>
+        <div id="shrinkResults" style="display:flex; flex-direction:column; gap:14px;"></div>
+      </section>
+
+      <!-- TAB 3: PLAN DIFF -->
+      <section class="tab-pane" id="tab-diff">
+        <div class="card">
+          <div class="card-head"><h2>Compare Base vs Head Terraform Plan</h2></div>
+          <div class="card-body">
+            <div class="grid-2">
+              <div>
+                <label for="diffBaseSelect">Base plan</label>
+                <select id="diffBaseSelect"></select>
+              </div>
+              <div>
+                <label for="diffHeadSelect">Head (PR) plan</label>
+                <select id="diffHeadSelect"></select>
+              </div>
+            </div>
+            <div style="margin-top:12px;">
+              <button class="primary" type="button" id="runDiffBtn">Run Plan Diff</button>
+            </div>
+          </div>
+        </div>
+        <div id="diffResults" style="display:flex; flex-direction:column; gap:14px;"></div>
+      </section>
+
+      <!-- TAB 4: EXPORTS -->
+      <section class="tab-pane" id="tab-exports">
+        <div class="card">
+          <div class="card-head">
+            <h2>Export Scan Report</h2>
+            <div class="row wrap">
+              <button class="sm active" data-export="markdown" type="button">Markdown + Mermaid</button>
+              <button class="sm" data-export="sarif" type="button">SARIF v2.1.0</button>
+              <button class="sm" data-export="json" type="button">JSON</button>
+              <button class="sm" id="copyExportBtn" type="button">Copy</button>
+              <button class="sm primary" id="downloadExportBtn" type="button">Download</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <pre class="code" id="exportPreview">Run a scan to generate exportable reports.</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      scenarios: { plans: [], cloudtrail: [] },
+      customPlan: null,
+      customCt: null,
+      scanData: null,
+      sevFilter: "ALL",
+      search: "",
+      selectedFindingId: null,
+      selectedNodeId: null,
+      graphOnlyPaths: true,
+      view: { x: 0, y: 0, scale: 1 },
+      exportFormat: "markdown",
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 1800);
+    }
+
+    function setError(msg) {
+      const el = $("errorBanner");
+      if (!msg) {
+        el.textContent = "";
+        el.classList.remove("show");
+      } else {
+        el.textContent = msg;
+        el.classList.add("show");
+      }
+    }
+
+    function sevClass(sev) {
+      if (sev === "CRITICAL") return "crit";
+      if (sev === "HIGH") return "high";
+      if (sev === "MEDIUM") return "med";
+      return "accent";
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+      return data;
+    }
+
+    function populatePlanSelect(selectEl, plans, preferredId) {
+      selectEl.innerHTML = "";
+      const groups = { example: [], vulnerable: [], safe: [], scenario: [] };
+      for (const p of plans) {
+        (groups[p.group] || groups.scenario).push(p);
+      }
+      const labels = {
+        example: "Examples",
+        vulnerable: "Vulnerable Scenarios",
+        safe: "Safe Controls",
+        scenario: "Other Scenarios",
+      };
+      for (const [key, items] of Object.entries(groups)) {
+        if (!items.length) continue;
+        const og = document.createElement("optgroup");
+        og.label = labels[key];
+        for (const item of items) {
+          const opt = document.createElement("option");
+          opt.value = item.id;
+          opt.textContent = item.label;
+          og.appendChild(opt);
+        }
+        selectEl.appendChild(og);
+      }
+      if (preferredId && plans.some((p) => p.id === preferredId)) {
+        selectEl.value = preferredId;
+      }
+    }
+
+    async function init() {
+      $("hostPill").textContent = location.host || "127.0.0.1:2007";
+      try {
+        const health = await api("/api/health");
+        $("versionPill").textContent = `v${health.version}`;
+        const scen = await api("/api/scenarios");
+        state.scenarios = scen;
+        populatePlanSelect($("scenarioSelect"), scen.plans, "examples/vulnerable_plan.json");
+        populatePlanSelect($("diffBaseSelect"), scen.plans, "benchmark/scenarios/S01_readonly_role.json");
+        populatePlanSelect($("diffHeadSelect"), scen.plans, "examples/vulnerable_plan.json");
+
+        const ctSel = $("ctSelect");
+        ctSel.innerHTML = "";
+        for (const c of scen.cloudtrail) {
+          const opt = document.createElement("option");
+          opt.value = c.id;
+          opt.textContent = c.label;
+          ctSel.appendChild(opt);
+        }
+        if (!scen.cloudtrail.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "(Upload or paste CloudTrail JSON)";
+          ctSel.appendChild(opt);
+        }
+
+        await runScan();
+      } catch (err) {
+        setError(err.message);
+      }
+    }
+
+    function getScanPayload() {
+      const max_hops = parseInt($("maxHopsInput").value || "6", 10);
+      const customBoxOpen = $("customPlanBox").style.display !== "none" && $("customPlanText").value.trim();
+      if (customBoxOpen) {
+        return { plan: $("customPlanText").value.trim(), max_hops };
+      }
+      if (state.customPlan) {
+        return { plan: state.customPlan, max_hops };
+      }
+      return { scenario: $("scenarioSelect").value, max_hops };
+    }
+
+    async function runScan() {
+      setError("");
+      try {
+        const data = await api("/api/scan", {
+          method: "POST",
+          body: JSON.stringify(getScanPayload()),
+        });
+        state.scanData = data;
+        state.selectedFindingId = null;
+        state.selectedNodeId = null;
+        state.view = { x: 0, y: 0, scale: 1 };
+        renderOverview();
+        populateShrinkPrincipals();
+        renderExport();
+      } catch (err) {
+        setError(err.message);
+      }
+    }
+
+    function populateShrinkPrincipals() {
+      const sel = $("shrinkPrincipalSelect");
+      sel.innerHTML = "";
+      const principals = (state.scanData && state.scanData.principals) || [];
+      for (const p of principals) {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = `${p.id} (${p.policies_count} polic${p.policies_count === 1 ? "y" : "ies"}${p.is_admin ? ", admin" : ""})`;
+        sel.appendChild(opt);
+      }
+      // Prefer a non-admin principal with policies
+      const preferred = principals.find((p) => !p.is_admin && p.policies_count > 0);
+      if (preferred) sel.value = preferred.id;
+    }
+
+    function filteredFindings() {
+      if (!state.scanData) return [];
+      const q = state.search.trim().toLowerCase();
+      return state.scanData.result.findings.filter((f) => {
+        if (state.sevFilter !== "ALL" && f.severity !== state.sevFilter) return false;
+        if (!q) return true;
+        return (
+          f.title.toLowerCase().includes(q) ||
+          f.source_principal.toLowerCase().includes(q) ||
+          f.technique.toLowerCase().includes(q) ||
+          f.mitre_id.toLowerCase().includes(q) ||
+          f.id.toLowerCase().includes(q)
+        );
+      });
+    }
+
+    function renderOverview() {
+      if (!state.scanData) return;
+      const r = state.scanData.result;
+      const crit = r.findings.filter((f) => f.severity === "CRITICAL").length;
+      const high = r.findings.filter((f) => f.severity === "HIGH").length;
+      const med = r.findings.filter((f) => f.severity === "MEDIUM").length;
+
+      const statusEl = $("kpiStatus");
+      statusEl.textContent = r.findings.length ? "FAIL" : "PASS";
+      statusEl.style.color = r.findings.length ? "var(--crit)" : "var(--ok)";
+      $("kpiAccount").textContent = `Account ${r.account_id}`;
+      $("kpiPaths").textContent = r.findings.length;
+      $("kpiSevBreakdown").textContent = `${crit} crit / ${high} high / ${med} med`;
+      $("kpiPrincipals").textContent = `${r.total_principals} / ${r.total_policies}`;
+      $("kpiGraphSize").textContent = `${r.graph_nodes} nodes, ${r.graph_edges} edges`;
+      $("kpiRuntime").textContent = `${r.runtime_ms.toFixed(2)} ms`;
+      $("sidebarSummary").textContent = `${r.input_path} — ${r.findings.length} path(s), ${r.total_principals} principal(s)`;
+
+      renderGraph();
+      renderFindings();
+    }
+
+    function renderFindings() {
+      const list = filteredFindings();
+      $("findingsCount").textContent = `(${list.length})`;
+      $("clearPathHighlightBtn").style.display = state.selectedFindingId ? "inline-block" : "none";
+      const container = $("findingList");
+      if (!list.length) {
+        container.innerHTML = `<div class="muted">${state.scanData?.result.findings.length ? "No findings match the current filter." : "PASS: No IAM privilege-escalation paths detected."}</div>`;
+        return;
+      }
+      container.innerHTML = "";
+      for (const f of list) {
+        const el = document.createElement("div");
+        el.className = "finding" + (state.selectedFindingId === f.id ? " selected open" : "");
+        el.innerHTML = `
+          <div class="finding-head">
+            <span class="pill ${sevClass(f.severity)}">${esc(f.severity)}</span>
+            <span class="mono muted" style="font-size:11px;">${esc(f.id)}</span>
+            <span class="finding-title">${esc(f.title)}</span>
+            <span class="pill">${esc(f.mitre_id)}</span>
+          </div>
+          <div class="finding-body">
+            <div><strong>Source:</strong> <span class="mono">${esc(f.source_principal)}</span> &nbsp; <strong>Target:</strong> <span class="mono">${esc(f.target_principal)}</span> &nbsp; <strong>Technique:</strong> <span class="mono">${esc(f.technique)}</span></div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              ${f.steps.map((s, idx) => `
+                <div class="step-item">
+                  <div><strong>${idx + 1}. ${esc(s.technique)}</strong> <span class="muted mono">(${esc(s.mitre_id)})</span></div>
+                  <div><span class="mono">${esc(s.source)}</span> → <span class="mono">${esc(s.target)}</span></div>
+                  <div class="muted">${esc(s.description)}</div>
+                  ${s.required_actions?.length ? `<div>Actions: <span class="mono">${esc(s.required_actions.join(", "))}</span></div>` : ""}
+                  ${s.policy_source ? `<div class="muted">Policy: <span class="mono">${esc(s.policy_source)}</span></div>` : ""}
+                </div>
+              `).join("")}
+            </div>
+            <div><strong>Remediation:</strong> ${esc(f.remediation_hint)}</div>
+          </div>
+        `;
+        el.querySelector(".finding-head").addEventListener("click", () => {
+          if (state.selectedFindingId === f.id) {
+            el.classList.toggle("open");
+            if (!el.classList.contains("open")) {
+              state.selectedFindingId = null;
+              el.classList.remove("selected");
+            }
+          } else {
+            state.selectedFindingId = f.id;
+            renderFindings();
+          }
+          renderGraph();
+        });
+        container.appendChild(el);
+      }
+    }
+
+    function computeLayeredLayout(nodes, edges) {
+      const ids = new Set(nodes.map((n) => n.id));
+      const inDeg = new Map();
+      const adj = new Map();
+      for (const n of nodes) {
+        inDeg.set(n.id, 0);
+        adj.set(n.id, []);
+      }
+      for (const e of edges) {
+        if (!ids.has(e.source) || !ids.has(e.target) || e.source === e.target) continue;
+        adj.get(e.source).push(e.target);
+        inDeg.set(e.target, (inDeg.get(e.target) || 0) + 1);
+      }
+
+      // BFS longest-layer assignment capped cleanly
+      const layer = new Map();
+      for (const n of nodes) {
+        if (n.kind === "external") layer.set(n.id, 0);
+        else if (inDeg.get(n.id) === 0 && n.kind !== "virtual_admin") layer.set(n.id, 0);
+      }
+      if (!layer.size && nodes.length) layer.set(nodes[0].id, 0);
+
+      for (let iter = 0; iter < nodes.length + 2; iter++) {
+        let changed = false;
+        for (const e of edges) {
+          if (!ids.has(e.source) || !ids.has(e.target)) continue;
+          const lu = layer.get(e.source) ?? 0;
+          const lv = layer.get(e.target);
+          if (lv === undefined || (e.target !== e.source && lv < lu + 1 && lu + 1 <= 6)) {
+            layer.set(e.target, lu + 1);
+            changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+
+      // Ensure IAM::ADMIN sits in rightmost column
+      let maxL = 0;
+      for (const v of layer.values()) if (v > maxL) maxL = v;
+      for (const n of nodes) {
+        if (!layer.has(n.id)) layer.set(n.id, n.kind === "virtual_admin" ? Math.max(1, maxL) : 0);
+        if (n.kind === "virtual_admin") layer.set(n.id, Math.max(1, maxL));
+      }
+
+      const buckets = new Map();
+      for (const n of nodes) {
+        const l = layer.get(n.id);
+        if (!buckets.has(l)) buckets.set(l, []);
+        buckets.get(l).push(n);
+      }
+
+      const sortedLayers = Array.from(buckets.keys()).sort((a, b) => a - b);
+      const pos = new Map();
+      const colW = 240;
+      const rowH = 92;
+      let maxRows = 1;
+      for (const l of sortedLayers) maxRows = Math.max(maxRows, buckets.get(l).length);
+      const totalH = maxRows * rowH + 60;
+
+      sortedLayers.forEach((l, colIdx) => {
+        const list = buckets.get(l);
+        const startY = (totalH - list.length * rowH) / 2 + 30;
+        list.forEach((n, rowIdx) => {
+          pos.set(n.id, { x: 95 + colIdx * colW, y: startY + rowIdx * rowH });
+        });
+      });
+
+      return { pos, width: Math.max(640, 190 + (sortedLayers.length - 1) * colW + 120), height: Math.max(300, totalH) };
+    }
+
+    function renderGraph() {
+      const wrap = $("graphWrap");
+      if (!state.scanData) {
+        wrap.innerHTML = `<div class="graph-empty">Run a scan to visualize IAM relationships and escalation paths.</div>`;
+        return;
+      }
+
+      const rawGraph = state.scanData.graph;
+      let nodes = rawGraph.nodes;
+      let edges = rawGraph.edges;
+      if (state.graphOnlyPaths) {
+        const pathNodes = nodes.filter((n) => n.on_attack_path);
+        if (pathNodes.length) {
+          const keep = new Set(pathNodes.map((n) => n.id));
+          nodes = pathNodes;
+          edges = edges.filter((e) => keep.has(e.source) && keep.has(e.target) && e.on_attack_path);
+        } else {
+          // Safe plan with no attack paths: show real principals instead of empty canvas
+          nodes = nodes.filter((n) => n.kind !== "virtual_admin" && n.kind !== "external");
+          edges = edges.filter((e) => nodes.some((n) => n.id === e.source) && nodes.some((n) => n.id === e.target));
+        }
+      }
+
+      if (!nodes.length) {
+        wrap.innerHTML = `<div class="graph-empty">No IAM nodes to display.</div>`;
+        return;
+      }
+
+      const hlEdges = new Set();
+      const hlNodes = new Set();
+      if (state.selectedFindingId) {
+        const f = state.scanData.result.findings.find((x) => x.id === state.selectedFindingId);
+        if (f) {
+          for (const s of f.steps) {
+            hlNodes.add(s.source);
+            hlNodes.add(s.target);
+            hlEdges.add(`${s.source}|${s.target}|${s.technique}`);
+          }
+        }
+      }
+
+      const { pos, width, height } = computeLayeredLayout(nodes, edges);
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+      const defs = document.createElementNS(ns, "defs");
+      defs.innerHTML = `
+        <marker id="arr-idle" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--edge-idle)"></path>
+        </marker>
+        <marker id="arr-crit" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--crit)"></path>
+        </marker>
+        <marker id="arr-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"></path>
+        </marker>
+      `;
+      svg.appendChild(defs);
+
+      const gRoot = document.createElementNS(ns, "g");
+      gRoot.setAttribute("transform", `translate(${state.view.x}, ${state.view.y}) scale(${state.view.scale})`);
+      svg.appendChild(gRoot);
+
+      const nodeW = 156;
+      const nodeH = 48;
+
+      // Group parallel edges between same pair
+      const pairCounts = new Map();
+      const pairSeen = new Map();
+      for (const e of edges) {
+        const k = `${e.source}->${e.target}`;
+        pairCounts.set(k, (pairCounts.get(k) || 0) + 1);
+      }
+
+      for (const e of edges) {
+        const p1 = pos.get(e.source);
+        const p2 = pos.get(e.target);
+        if (!p1 || !p2) continue;
+        const k = `${e.source}->${e.target}`;
+        const total = pairCounts.get(k);
+        const idx = pairSeen.get(k) || 0;
+        pairSeen.set(k, idx + 1);
+        const offset = (idx - (total - 1) / 2) * 26;
+
+        const isHl = hlEdges.has(`${e.source}|${e.target}|${e.technique}`);
+        const dimmed = state.selectedFindingId && !isHl;
+        const color = isHl ? "var(--accent)" : (e.on_attack_path ? "var(--crit)" : "var(--edge-idle)");
+        const marker = isHl ? "url(#arr-accent)" : (e.on_attack_path ? "url(#arr-crit)" : "url(#arr-idle)");
+
+        const x1 = p1.x + nodeW / 2;
+        const y1 = p1.y;
+        const x2 = p2.x - nodeW / 2;
+        const y2 = p2.y;
+        const cx = (x1 + x2) / 2;
+        const cy = (y1 + y2) / 2 + offset;
+
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color);
+        path.setAttribute("stroke-width", isHl ? "2.6" : (e.on_attack_path ? "2" : "1.3"));
+        path.setAttribute("stroke-opacity", dimmed ? "0.2" : "0.92");
+        path.setAttribute("marker-end", marker);
+        gRoot.appendChild(path);
+
+        const lx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
+        const ly = 0.25 * y1 + 0.5 * cy + 0.25 * y2 - 6;
+        const lbl = document.createElementNS(ns, "text");
+        lbl.setAttribute("x", lx);
+        lbl.setAttribute("y", ly);
+        lbl.setAttribute("text-anchor", "middle");
+        lbl.setAttribute("fill", color);
+        lbl.setAttribute("font-size", "9.5");
+        lbl.setAttribute("font-family", "var(--mono)");
+        lbl.setAttribute("opacity", dimmed ? "0.22" : "1");
+        lbl.textContent = e.technique;
+        gRoot.appendChild(lbl);
+      }
+
+      for (const n of nodes) {
+        const p = pos.get(n.id);
+        if (!p) continue;
+        const isSel = state.selectedNodeId === n.id;
+        const isHl = hlNodes.has(n.id);
+        const dimmed = state.selectedFindingId && !isHl;
+
+        let stroke = "var(--border)";
+        if (n.kind === "virtual_admin" || n.is_admin) stroke = "var(--crit)";
+        else if (n.kind === "external") stroke = "var(--high)";
+        else if (n.on_attack_path) stroke = "var(--high)";
+        if (isSel || isHl) stroke = "var(--accent)";
+
+        const g = document.createElementNS(ns, "g");
+        g.setAttribute("transform", `translate(${p.x - nodeW / 2}, ${p.y - nodeH / 2})`);
+        g.setAttribute("opacity", dimmed ? "0.28" : "1");
+        g.style.cursor = "pointer";
+
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("width", nodeW);
+        rect.setAttribute("height", nodeH);
+        rect.setAttribute("rx", "7");
+        rect.setAttribute("fill", "var(--node-bg)");
+        rect.setAttribute("stroke", stroke);
+        rect.setAttribute("stroke-width", isSel || isHl ? "2.4" : "1.6");
+        g.appendChild(rect);
+
+        const t1 = document.createElementNS(ns, "text");
+        t1.setAttribute("x", nodeW / 2);
+        t1.setAttribute("y", 19);
+        t1.setAttribute("text-anchor", "middle");
+        t1.setAttribute("fill", "var(--text)");
+        t1.setAttribute("font-size", "11.5");
+        t1.setAttribute("font-weight", "600");
+        t1.setAttribute("font-family", "var(--mono)");
+        const displayName = n.id.length > 20 ? n.id.slice(0, 19) + "…" : n.id;
+        t1.textContent = displayName;
+        g.appendChild(t1);
+
+        const t2 = document.createElementNS(ns, "text");
+        t2.setAttribute("x", nodeW / 2);
+        t2.setAttribute("y", 36);
+        t2.setAttribute("text-anchor", "middle");
+        t2.setAttribute("fill", "var(--muted)");
+        t2.setAttribute("font-size", "10");
+        t2.textContent = n.kind === "virtual_admin" ? "admin target" : (n.is_admin ? `${n.kind} · ADMIN` : n.kind);
+        g.appendChild(t2);
+
+        g.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.selectedNodeId = n.id;
+          renderInspector(n);
+          renderGraph();
+        });
+        gRoot.appendChild(g);
+      }
+
+      // Pan & wheel zoom
+      let dragging = false;
+      let startX = 0, startY = 0;
+      svg.addEventListener("mousedown", (e) => {
+        dragging = true;
+        startX = e.clientX - state.view.x;
+        startY = e.clientY - state.view.y;
+      });
+      svg.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        state.view.x = e.clientX - startX;
+        state.view.y = e.clientY - startY;
+        gRoot.setAttribute("transform", `translate(${state.view.x}, ${state.view.y}) scale(${state.view.scale})`);
+      });
+      const stopDrag = () => { dragging = false; };
+      svg.addEventListener("mouseup", stopDrag);
+      svg.addEventListener("mouseleave", stopDrag);
+      svg.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        state.view.scale = Math.max(0.4, Math.min(3.5, state.view.scale * factor));
+        gRoot.setAttribute("transform", `translate(${state.view.x}, ${state.view.y}) scale(${state.view.scale})`);
+      }, { passive: false });
+
+      wrap.innerHTML = "";
+      wrap.appendChild(svg);
+    }
+
+    function renderInspector(node) {
+      const box = $("nodeInspector");
+      if (!node) {
+        box.innerHTML = `<span class="muted">Click any node or finding to inspect its ARN, policies, and escalation hops. Drag to pan, scroll to zoom.</span>`;
+        return;
+      }
+      box.innerHTML = `
+        <span class="pill ${node.is_admin || node.kind === "virtual_admin" ? "crit" : "accent"}">${esc(node.kind)}</span>
+        <strong class="mono">${esc(node.id)}</strong>
+        ${node.arn ? `<span class="muted mono">${esc(node.arn)}</span>` : ""}
+        ${node.has_boundary ? `<span class="pill ok">boundary</span>` : ""}
+        ${node.policy_names?.length ? `<span>Policies: <span class="mono">${esc(node.policy_names.join(", "))}</span></span>` : ""}
+        ${node.groups?.length ? `<span>Groups: <span class="mono">${esc(node.groups.join(", "))}</span></span>` : ""}
+      `;
+    }
+
+    async function runShrink() {
+      setError("");
+      const principal = $("shrinkPrincipalSelect").value;
+      if (!principal) {
+        setError("Run a scan and select a principal first.");
+        return;
+      }
+      const payload = { ...getScanPayload(), principal };
+      const customOpen = $("customCtBox").style.display !== "none" && $("customCtText").value.trim();
+      if (customOpen) payload.cloudtrail = $("customCtText").value.trim();
+      else if (state.customCt) payload.cloudtrail = state.customCt;
+      else if ($("ctSelect").value) payload.cloudtrail_id = $("ctSelect").value;
+      else {
+        setError("Select, upload, or paste a CloudTrail JSON file.");
+        return;
+      }
+
+      try {
+        const data = await api("/api/shrink", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const container = $("shrinkResults");
+        if (!data.results.length) {
+          container.innerHTML = `<div class="card"><div class="card-body muted">No attached identity policies found on <span class="mono">${esc(principal)}</span>.</div></div>`;
+          return;
+        }
+        container.innerHTML = data.results.map((r, idx) => {
+          const pillCls = r.escalation_broken ? "ok" : (r.paths_before === 0 ? "accent" : "crit");
+          const pillTxt = r.escalation_broken ? "ESCALATION BROKEN" : (r.paths_before === 0 ? "NO INITIAL PATH" : "STILL OPEN");
+          return `
+            <div class="card">
+              <div class="card-head">
+                <h2><span class="mono">${esc(r.principal_id)}</span> — <span class="mono">${esc(r.policy_name)}</span></h2>
+                <span class="pill ${pillCls}">${pillTxt}</span>
+              </div>
+              <div class="card-body" style="display:flex; flex-direction:column; gap:12px;">
+                <div class="row between">
+                  <span>Effective actions: <strong class="mono">${r.original_actions_count} → ${r.shrunk_actions_count}</strong> (${r.reduction_pct.toFixed(1)}% removed)</span>
+                  <span>Attack paths: <strong class="mono">${r.paths_before} → ${r.paths_after}</strong></span>
+                </div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, r.reduction_pct)}%"></div></div>
+                <div class="grid-2">
+                  <div>
+                    <div class="section-title">Kept (${r.kept_actions.length})</div>
+                    <div class="chip-list">${r.kept_actions.length ? r.kept_actions.map((a) => `<span class="chip kept">${esc(a)}</span>`).join("") : `<span class="muted">none</span>`}</div>
+                  </div>
+                  <div>
+                    <div class="section-title">Removed (${r.removed_actions.length})</div>
+                    <div class="chip-list">${r.removed_actions.length ? r.removed_actions.map((a) => `<span class="chip removed">${esc(a)}</span>`).join("") : `<span class="muted">none</span>`}</div>
+                  </div>
+                </div>
+                <div>
+                  <div class="row between" style="margin-bottom:6px;">
+                    <span class="section-title" style="margin:0;">Synthesized Least-Privilege Policy</span>
+                    <button class="sm" type="button" data-copy-shrink="${idx}">Copy JSON</button>
+                  </div>
+                  <pre class="code">${esc(JSON.stringify(r.shrunk_document, null, 2))}</pre>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join("");
+        container.querySelectorAll("[data-copy-shrink]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const idx = parseInt(btn.getAttribute("data-copy-shrink"), 10);
+            navigator.clipboard.writeText(JSON.stringify(data.results[idx].shrunk_document, null, 2));
+            showToast("Policy JSON copied");
+          });
+        });
+      } catch (err) {
+        setError(err.message);
+      }
+    }
+
+    async function runDiff() {
+      setError("");
+      try {
+        const data = await api("/api/diff", {
+          method: "POST",
+          body: JSON.stringify({
+            base_scenario: $("diffBaseSelect").value,
+            head_scenario: $("diffHeadSelect").value,
+            max_hops: parseInt($("maxHopsInput").value || "6", 10),
+          }),
+        });
+        const d = data.diff;
+        const statusCls = d.new_findings.length ? "crit" : "ok";
+        const statusTxt = d.new_findings.length ? `FAIL — +${d.new_findings.length} new path(s)` : "PASS — no new paths";
+        $("diffResults").innerHTML = `
+          <div class="kpis">
+            <div class="kpi"><div class="kpi-label">Diff Status</div><div class="kpi-val" style="font-size:15px;"><span class="pill ${statusCls}">${statusTxt}</span></div></div>
+            <div class="kpi"><div class="kpi-label">New</div><div class="kpi-val" style="color:var(--crit);">${d.new_findings.length}</div></div>
+            <div class="kpi"><div class="kpi-label">Resolved</div><div class="kpi-val" style="color:var(--ok);">${d.resolved_findings.length}</div></div>
+            <div class="kpi"><div class="kpi-label">Unchanged</div><div class="kpi-val">${d.unchanged_count}</div></div>
+          </div>
+          ${d.new_findings.length ? `
+            <div class="card">
+              <div class="card-head"><h2>New Attack Paths Introduced</h2></div>
+              <div class="card-body finding-list">
+                ${d.new_findings.map((f) => `
+                  <div class="finding open">
+                    <div class="finding-head"><span class="pill ${sevClass(f.severity)}">${esc(f.severity)}</span><span class="mono muted">${esc(f.id)}</span><span class="finding-title">${esc(f.title)}</span></div>
+                    <div class="finding-body"><div><strong>Fix:</strong> ${esc(f.remediation_hint)}</div></div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          ` : ""}
+          ${d.resolved_findings.length ? `
+            <div class="card">
+              <div class="card-head"><h2>Resolved Attack Paths</h2></div>
+              <div class="card-body finding-list">
+                ${d.resolved_findings.map((f) => `
+                  <div class="finding">
+                    <div class="finding-head"><span class="pill ok">RESOLVED</span><span class="mono muted">${esc(f.id)}</span><span class="finding-title">${esc(f.title)}</span></div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          ` : ""}
+          <div class="card">
+            <div class="card-head">
+              <h2>PR Comment Markdown</h2>
+              <button class="sm" type="button" id="copyDiffMdBtn">Copy Markdown</button>
+            </div>
+            <div class="card-body"><pre class="code">${esc(data.markdown)}</pre></div>
+          </div>
+        `;
+        const copyBtn = $("copyDiffMdBtn");
+        if (copyBtn) {
+          copyBtn.addEventListener("click", () => {
+            navigator.clipboard.writeText(data.markdown);
+            showToast("Diff markdown copied");
+          });
+        }
+      } catch (err) {
+        setError(err.message);
+      }
+    }
+
+    function getExportText() {
+      if (!state.scanData) return "";
+      if (state.exportFormat === "markdown") return state.scanData.exports.markdown;
+      if (state.exportFormat === "sarif") return state.scanData.exports.sarif;
+      return JSON.stringify(state.scanData.result, null, 2);
+    }
+
+    function renderExport() {
+      $("exportPreview").textContent = getExportText() || "Run a scan to generate exportable reports.";
+    }
+
+    // Event bindings
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        $(`tab-${btn.dataset.tab}`).classList.add("active");
+      });
+    });
+
+    $("themeToggle").addEventListener("click", () => {
+      const html = document.documentElement;
+      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      html.setAttribute("data-theme", next);
+      $("themeToggle").textContent = next === "dark" ? "Light mode" : "Dark mode";
+    });
+
+    $("scenarioSelect").addEventListener("change", () => {
+      state.customPlan = null;
+      $("customPlanBox").style.display = "none";
+      $("customPlanText").value = "";
+      runScan();
+    });
+
+    $("toggleCustomPlan").addEventListener("click", () => {
+      const box = $("customPlanBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    });
+
+    $("planFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        state.customPlan = JSON.parse(text);
+        $("customPlanText").value = text;
+        $("customPlanBox").style.display = "block";
+        showToast(`Loaded ${file.name}`);
+        await runScan();
+      } catch (err) {
+        setError(`Could not parse plan file: ${err.message}`);
+      }
+    });
+
+    $("toggleCustomCt").addEventListener("click", () => {
+      const box = $("customCtBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    });
+
+    $("ctFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        state.customCt = JSON.parse(text);
+        $("customCtText").value = text;
+        $("customCtBox").style.display = "block";
+        showToast(`Loaded ${file.name}`);
+      } catch (err) {
+        setError(`Could not parse CloudTrail file: ${err.message}`);
+      }
+    });
+
+    $("runScanBtn").addEventListener("click", runScan);
+    $("runShrinkBtn").addEventListener("click", runShrink);
+    $("runDiffBtn").addEventListener("click", runDiff);
+
+    document.querySelectorAll("#severityFilters button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#severityFilters button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.sevFilter = btn.dataset.sev;
+        renderFindings();
+      });
+    });
+
+    $("searchInput").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      renderFindings();
+    });
+
+    $("graphOnlyPathsBtn").addEventListener("click", () => {
+      state.graphOnlyPaths = true;
+      $("graphOnlyPathsBtn").classList.add("active");
+      $("graphAllBtn").classList.remove("active");
+      renderGraph();
+    });
+    $("graphAllBtn").addEventListener("click", () => {
+      state.graphOnlyPaths = false;
+      $("graphAllBtn").classList.add("active");
+      $("graphOnlyPathsBtn").classList.remove("active");
+      renderGraph();
+    });
+    $("zoomInBtn").addEventListener("click", () => {
+      state.view.scale = Math.min(3.5, state.view.scale * 1.2);
+      renderGraph();
+    });
+    $("zoomOutBtn").addEventListener("click", () => {
+      state.view.scale = Math.max(0.4, state.view.scale / 1.2);
+      renderGraph();
+    });
+    $("zoomResetBtn").addEventListener("click", () => {
+      state.view = { x: 0, y: 0, scale: 1 };
+      renderGraph();
+    });
+    $("clearPathHighlightBtn").addEventListener("click", () => {
+      state.selectedFindingId = null;
+      renderFindings();
+      renderGraph();
+    });
+
+    document.querySelectorAll("[data-export]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-export]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.exportFormat = btn.dataset.export;
+        renderExport();
+      });
+    });
+    $("copyExportBtn").addEventListener("click", () => {
+      navigator.clipboard.writeText(getExportText());
+      showToast("Report copied");
+    });
+    $("downloadExportBtn").addEventListener("click", () => {
+      const ext = state.exportFormat === "markdown" ? "md" : (state.exportFormat === "sarif" ? "sarif" : "json");
+      const blob = new Blob([getExportText()], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `blastradius-report.${ext}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    init();
+  </script>
+</body>
+</html>
