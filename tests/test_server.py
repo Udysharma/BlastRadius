@@ -55,6 +55,8 @@ def test_dashboard_html_and_health(live_server: str) -> None:
     assert status == 200
     assert "BlastRadius" in html
     assert "IAM Attack-Path Graph" in html
+    assert "downloadSvgBtn" in html
+    assert "diffBaseCustomText" in html
 
     status, body = _req(f"{live_server}/api/health")
     assert status == 200

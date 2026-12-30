@@ -502,6 +502,7 @@
               <button class="sm" id="zoomOutBtn" type="button">-</button>
               <button class="sm" id="zoomInBtn" type="button">+</button>
               <button class="sm" id="zoomResetBtn" type="button">Reset</button>
+              <button class="sm" id="downloadSvgBtn" type="button">Save SVG</button>
             </div>
           </div>
           <div class="graph-wrap" id="graphWrap">
@@ -565,10 +566,26 @@
               <div>
                 <label for="diffBaseSelect">Base plan</label>
                 <select id="diffBaseSelect"></select>
+                <div class="row between" style="margin-top:6px;">
+                  <label class="file-btn" for="diffBaseFile">Upload base .json</label>
+                  <input id="diffBaseFile" type="file" accept=".json,application/json">
+                  <button class="sm" type="button" id="toggleDiffBaseCustom">Paste JSON</button>
+                </div>
+                <div id="diffBaseCustomBox" style="display:none; margin-top:6px;">
+                  <textarea id="diffBaseCustomText" placeholder="Paste base Terraform plan JSON"></textarea>
+                </div>
               </div>
               <div>
                 <label for="diffHeadSelect">Head (PR) plan</label>
                 <select id="diffHeadSelect"></select>
+                <div class="row between" style="margin-top:6px;">
+                  <label class="file-btn" for="diffHeadFile">Upload head .json</label>
+                  <input id="diffHeadFile" type="file" accept=".json,application/json">
+                  <button class="sm" type="button" id="toggleDiffHeadCustom">Paste JSON</button>
+                </div>
+                <div id="diffHeadCustomBox" style="display:none; margin-top:6px;">
+                  <textarea id="diffHeadCustomText" placeholder="Paste head Terraform plan JSON"></textarea>
+                </div>
               </div>
             </div>
             <div style="margin-top:12px;">
@@ -1231,13 +1248,17 @@
     async function runDiff() {
       setError("");
       try {
+        const body = { max_hops: parseInt($("maxHopsInput").value || "6", 10) };
+        const baseText = $("diffBaseCustomBox").style.display !== "none" ? $("diffBaseCustomText").value.trim() : "";
+        const headText = $("diffHeadCustomBox").style.display !== "none" ? $("diffHeadCustomText").value.trim() : "";
+        if (baseText) body.base_plan = baseText;
+        else body.base_scenario = $("diffBaseSelect").value;
+        if (headText) body.head_plan = headText;
+        else body.head_scenario = $("diffHeadSelect").value;
+
         const data = await api("/api/diff", {
           method: "POST",
-          body: JSON.stringify({
-            base_scenario: $("diffBaseSelect").value,
-            head_scenario: $("diffHeadSelect").value,
-            max_hops: parseInt($("maxHopsInput").value || "6", 10),
-          }),
+          body: JSON.stringify(body),
         });
         const d = data.diff;
         const statusCls = d.new_findings.length ? "crit" : "ok";
@@ -1409,6 +1430,54 @@
     $("zoomResetBtn").addEventListener("click", () => {
       state.view = { x: 0, y: 0, scale: 1 };
       renderGraph();
+    });
+    $("downloadSvgBtn").addEventListener("click", () => {
+      const svgEl = $("graphWrap").querySelector("svg");
+      if (!svgEl) {
+        showToast("No graph to export");
+        return;
+      }
+      const clone = svgEl.cloneNode(true);
+      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      const blob = new Blob([clone.outerHTML], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "blastradius-graph.svg";
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Graph SVG saved");
+    });
+
+    $("toggleDiffBaseCustom").addEventListener("click", () => {
+      const box = $("diffBaseCustomBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    });
+    $("toggleDiffHeadCustom").addEventListener("click", () => {
+      const box = $("diffHeadCustomBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    });
+    $("diffBaseFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        $("diffBaseCustomText").value = await file.text();
+        $("diffBaseCustomBox").style.display = "block";
+        showToast(`Loaded base ${file.name}`);
+      } catch (err) {
+        setError(`Could not read base plan: ${err.message}`);
+      }
+    });
+    $("diffHeadFile").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        $("diffHeadCustomText").value = await file.text();
+        $("diffHeadCustomBox").style.display = "block";
+        showToast(`Loaded head ${file.name}`);
+      } catch (err) {
+        setError(`Could not read head plan: ${err.message}`);
+      }
     });
     $("clearPathHighlightBtn").addEventListener("click", () => {
       state.selectedFindingId = null;
