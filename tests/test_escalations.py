@@ -228,3 +228,281 @@ def test_explicit_deny_blocks_passrole_escalation() -> None:
     env = parse_terraform_plan(plan)
     result, _ = analyze_environment(env)
     assert result.findings == []
+
+
+def test_passrole_ecs_and_codebuild_escalations() -> None:
+    plan = _plan(
+        [
+            {
+                "address": "aws_iam_role.ecs_admin",
+                "type": "aws_iam_role",
+                "name": "ecs_admin",
+                "values": {
+                    "name": "ecs-admin",
+                    "arn": f"arn:aws:iam::{ACCT}:role/ecs-admin",
+                    "assume_role_policy": _doc(
+                        [{"Effect": "Allow", "Principal": {"Service": "ecs-tasks.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_policy_attachment.legacy",
+                "type": "aws_iam_policy_attachment",
+                "name": "legacy",
+                "values": {"roles": ["ecs-admin"], "policy_arn": ADMIN},
+            },
+            {
+                "address": "aws_iam_user.ecs_dev",
+                "type": "aws_iam_user",
+                "name": "ecs_dev",
+                "values": {"name": "ecs-dev", "arn": f"arn:aws:iam::{ACCT}:user/ecs-dev"},
+            },
+            {
+                "address": "aws_iam_user_policy.ep",
+                "type": "aws_iam_user_policy",
+                "name": "ep",
+                "values": {
+                    "user": "ecs-dev",
+                    "name": "ep",
+                    "policy": _doc(
+                        [{"Effect": "Allow", "Action": ["iam:PassRole", "ecs:RegisterTaskDefinition", "ecs:RunTask"], "Resource": "*"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_role.cb_admin",
+                "type": "aws_iam_role",
+                "name": "cb_admin",
+                "values": {
+                    "name": "cb-admin",
+                    "arn": f"arn:aws:iam::{ACCT}:role/cb-admin",
+                    "assume_role_policy": _doc(
+                        [{"Effect": "Allow", "Principal": {"Service": "codebuild.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_role_policy_attachment.cba",
+                "type": "aws_iam_role_policy_attachment",
+                "name": "cba",
+                "values": {"role": "cb-admin", "policy_arn": ADMIN},
+            },
+            {
+                "address": "aws_iam_user.cb_dev",
+                "type": "aws_iam_user",
+                "name": "cb_dev",
+                "values": {"name": "cb-dev", "arn": f"arn:aws:iam::{ACCT}:user/cb-dev"},
+            },
+            {
+                "address": "aws_iam_user_policy.cbp",
+                "type": "aws_iam_user_policy",
+                "name": "cbp",
+                "values": {
+                    "user": "cb-dev",
+                    "name": "cbp",
+                    "policy": _doc(
+                        [{"Effect": "Allow", "Action": ["iam:PassRole", "codebuild:CreateProject", "codebuild:StartBuild"], "Resource": "*"}]
+                    ),
+                },
+            },
+        ]
+    )
+    env = parse_terraform_plan(plan)
+    result, _ = analyze_environment(env)
+    techniques = {f.technique for f in result.findings}
+    assert "PASSROLE_ECS" in techniques
+    assert "PASSROLE_CODEBUILD" in techniques
+
+
+def test_update_existing_lambda_code_escalation() -> None:
+    plan = _plan(
+        [
+            {
+                "address": "aws_iam_role.fn_admin",
+                "type": "aws_iam_role",
+                "name": "fn_admin",
+                "values": {
+                    "name": "fn-admin",
+                    "arn": f"arn:aws:iam::{ACCT}:role/fn-admin",
+                    "assume_role_policy": _doc(
+                        [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_role_policy_attachment.fa",
+                "type": "aws_iam_role_policy_attachment",
+                "name": "fa",
+                "values": {"role": "fn-admin", "policy_arn": ADMIN},
+            },
+            {
+                "address": "aws_lambda_function.worker",
+                "type": "aws_lambda_function",
+                "name": "worker",
+                "values": {
+                    "function_name": "billing-worker",
+                    "arn": f"arn:aws:lambda:us-east-1:{ACCT}:function:billing-worker",
+                    "role": f"arn:aws:iam::{ACCT}:role/fn-admin",
+                },
+            },
+            {
+                "address": "aws_iam_user.dev",
+                "type": "aws_iam_user",
+                "name": "dev",
+                "values": {"name": "dev", "arn": f"arn:aws:iam::{ACCT}:user/dev"},
+            },
+            {
+                "address": "aws_iam_user_policy.dp",
+                "type": "aws_iam_user_policy",
+                "name": "dp",
+                "values": {
+                    "user": "dev",
+                    "name": "dp",
+                    "policy": _doc(
+                        [
+                            {
+                                "Effect": "Allow",
+                                "Action": "lambda:UpdateFunctionCode",
+                                "Resource": f"arn:aws:lambda:us-east-1:{ACCT}:function:billing-worker",
+                            }
+                        ]
+                    ),
+                },
+            },
+        ]
+    )
+    env = parse_terraform_plan(plan)
+    result, _ = analyze_environment(env)
+    assert any(f.technique == "UPDATE_LAMBDA_CODE" for f in result.findings)
+
+
+def test_cross_account_trust_without_external_id_and_login_profile() -> None:
+    plan = _plan(
+        [
+            {
+                "address": "aws_iam_role.partner",
+                "type": "aws_iam_role",
+                "name": "partner",
+                "values": {
+                    "name": "partner",
+                    "arn": f"arn:aws:iam::{ACCT}:role/partner",
+                    "assume_role_policy": _doc(
+                        [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::999999999999:root"}, "Action": "sts:AssumeRole"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_user.admin_u",
+                "type": "aws_iam_user",
+                "name": "admin_u",
+                "values": {"name": "admin-u", "arn": f"arn:aws:iam::{ACCT}:user/admin-u"},
+            },
+            {
+                "address": "aws_iam_user_policy_attachment.aua",
+                "type": "aws_iam_user_policy_attachment",
+                "name": "aua",
+                "values": {"user": "admin-u", "policy_arn": ADMIN},
+            },
+            {
+                "address": "aws_iam_user.helpdesk",
+                "type": "aws_iam_user",
+                "name": "helpdesk",
+                "values": {"name": "helpdesk", "arn": f"arn:aws:iam::{ACCT}:user/helpdesk"},
+            },
+            {
+                "address": "aws_iam_user_policy.hp",
+                "type": "aws_iam_user_policy",
+                "name": "hp",
+                "values": {
+                    "user": "helpdesk",
+                    "name": "hp",
+                    "policy": _doc(
+                        [{"Effect": "Allow", "Action": "iam:CreateLoginProfile", "Resource": f"arn:aws:iam::{ACCT}:user/admin-u"}]
+                    ),
+                },
+            },
+        ]
+    )
+    env = parse_terraform_plan(plan)
+    result, _ = analyze_environment(env)
+    techniques = {f.technique for f in result.findings}
+    assert "CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID" in techniques
+    assert "CREATE_LOGIN_PROFILE" in techniques
+
+
+def test_put_permissions_boundary_and_targeted_attach_role_policy() -> None:
+    boundary_arn = f"arn:aws:iam::{ACCT}:policy/dev-boundary"
+    plan = _plan(
+        [
+            {
+                "address": "aws_iam_policy.b",
+                "type": "aws_iam_policy",
+                "name": "b",
+                "values": {
+                    "name": "dev-boundary",
+                    "arn": boundary_arn,
+                    "policy": _doc([{"Effect": "Allow", "Action": ["s3:*", "iam:PutRolePermissionsBoundary"], "Resource": "*"}]),
+                },
+            },
+            {
+                "address": "aws_iam_role.r",
+                "type": "aws_iam_role",
+                "name": "r",
+                "values": {
+                    "name": "bounded-role",
+                    "arn": f"arn:aws:iam::{ACCT}:role/bounded-role",
+                    "permissions_boundary": boundary_arn,
+                    "assume_role_policy": _doc(
+                        [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_role_policy_attachment.ra",
+                "type": "aws_iam_role_policy_attachment",
+                "name": "ra",
+                "values": {"role": "bounded-role", "policy_arn": ADMIN},
+            },
+            {
+                "address": "aws_iam_role.target_admin",
+                "type": "aws_iam_role",
+                "name": "target_admin",
+                "values": {
+                    "name": "target-admin",
+                    "arn": f"arn:aws:iam::{ACCT}:role/target-admin",
+                    "assume_role_policy": _doc(
+                        [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+                    ),
+                },
+            },
+            {
+                "address": "aws_iam_role_policy_attachment.ta",
+                "type": "aws_iam_role_policy_attachment",
+                "name": "ta",
+                "values": {"role": "target-admin", "policy_arn": ADMIN},
+            },
+            {
+                "address": "aws_iam_user.attach_user",
+                "type": "aws_iam_user",
+                "name": "attach_user",
+                "values": {"name": "attach-user", "arn": f"arn:aws:iam::{ACCT}:user/attach-user"},
+            },
+            {
+                "address": "aws_iam_user_policy.aup",
+                "type": "aws_iam_user_policy",
+                "name": "aup",
+                "values": {
+                    "user": "attach-user",
+                    "name": "aup",
+                    "policy": _doc(
+                        [{"Effect": "Allow", "Action": "iam:AttachRolePolicy", "Resource": f"arn:aws:iam::{ACCT}:role/target-admin"}]
+                    ),
+                },
+            },
+        ]
+    )
+    env = parse_terraform_plan(plan)
+    result, _ = analyze_environment(env)
+    techniques = {f.technique for f in result.findings}
+    assert "PUT_PERMISSIONS_BOUNDARY" in techniques
+    assert "ATTACH_ROLE_POLICY" in techniques

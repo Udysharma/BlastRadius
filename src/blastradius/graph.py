@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import networkx as nx
 
 from .iam_eval import (
@@ -16,6 +18,15 @@ from .models import AttackStep, Environment, IAMPolicy, Principal
 ADMIN_NODE = "IAM::ADMIN"
 EXTERNAL_NODE = "EXTERNAL::ANY_AWS"
 
+_TRUST_ACCOUNT_RE = re.compile(r"^(?:arn:aws(?:-[a-z]+)?:iam::)?(\d{12})(?::root)?$")
+_TRUST_GUARD_KEYS = (
+    "sts:externalid",
+    "aws:principalarn",
+    "aws:principalaccount",
+    "aws:sourcearn",
+    "aws:principalorgid",
+)
+
 
 def _group_policies_for(principal: Principal, env: Environment) -> list[IAMPolicy]:
     policies: list[IAMPolicy] = []
@@ -26,44 +37,50 @@ def _group_policies_for(principal: Principal, env: Environment) -> list[IAMPolic
     return policies
 
 
-def _has_external_open_trust(role: Principal) -> tuple[bool, str | None]:
-    """Check if a role trust policy allows Principal '*' or unconditioned external AWS access."""
+def _has_trust_guard_condition(conditions: dict | None) -> bool:
+    for kmap in (conditions or {}).values():
+        if not isinstance(kmap, dict):
+            continue
+        for key in kmap:
+            if key.lower() in _TRUST_GUARD_KEYS:
+                return True
+    return False
+
+
+def _has_external_open_trust(role: Principal) -> tuple[str | None, str | None]:
+    """Check if a role trust policy allows Principal '*' or unconditioned cross-account root access.
+
+    Returns (technique, source_address) where technique is 'OVERBROAD_TRUST_POLICY',
+    'CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID', or None.
+    """
     if role.kind != "role" or role.trust_policy is None:
-        return False, None
+        return None, None
+
+    cross_account_hit: str | None = None
+    src = role.trust_policy.source_address or role.name
 
     for stmt in role.trust_policy.statements:
         if stmt.effect != "Allow":
             continue
-        principals = stmt.principals
-        is_wild = False
-        if principals == "*":
-            is_wild = True
-        elif isinstance(principals, dict):
-            aws_val = principals.get("AWS")
-            aws_list = [aws_val] if isinstance(aws_val, str) else list(aws_val or [])
-            if "*" in aws_list:
-                is_wild = True
-        if not is_wild:
+        if _has_trust_guard_condition(stmt.conditions):
             continue
 
-        # Check if restricted by ExternalId or PrincipalArn / SourceArn condition
-        conds = stmt.conditions or {}
-        has_guard = False
-        for op, kmap in conds.items():
-            if not isinstance(kmap, dict):
-                continue
-            for key in kmap:
-                if key.lower() in (
-                    "sts:externalid",
-                    "aws:principalarn",
-                    "aws:principalaccount",
-                    "aws:sourcearn",
-                    "aws:principalorgid",
-                ):
-                    has_guard = True
-        if not has_guard:
-            return True, role.trust_policy.source_address or role.name
-    return False, None
+        principals = stmt.principals
+        if principals == "*":
+            return "OVERBROAD_TRUST_POLICY", src
+        if isinstance(principals, dict):
+            aws_val = principals.get("AWS")
+            aws_list = [aws_val] if isinstance(aws_val, str) else list(aws_val or [])
+            for entry in aws_list:
+                if entry == "*":
+                    return "OVERBROAD_TRUST_POLICY", src
+                m = _TRUST_ACCOUNT_RE.match(str(entry).strip())
+                if m and m.group(1) != role.account_id:
+                    cross_account_hit = src
+
+    if cross_account_hit is not None:
+        return "CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID", cross_account_hit
+    return None, None
 
 
 def _add_step_edge(
@@ -80,34 +97,50 @@ def _add_step_edge(
         graph.add_edge(step.source, step.target, steps=[step])
 
 
-def _can_break_boundary_for_admin(principal: Principal, env: Environment) -> tuple[bool, str | None]:
-    """Check if a principal with a permission boundary can delete it to unlock latent admin perms."""
-    if principal.permission_boundary is None:
-        return False, None
-    gpols = _group_policies_for(principal, env)
-    if principal.kind == "role":
+def _can_break_boundary_for_admin(
+    actor: Principal,
+    target: Principal,
+    actor_gpols: list[IAMPolicy],
+    target_gpols: list[IAMPolicy],
+) -> tuple[str | None, str | None, str | None]:
+    """Check if actor can delete or replace target's permission boundary to unlock latent admin perms.
+
+    Returns (technique, action, source_policy) or (None, None, None).
+    """
+    if target.permission_boundary is None:
+        return None, None, None
+    if target.kind == "role":
         delete_action = "iam:DeleteRolePermissionsBoundary"
-    elif principal.kind == "user":
+        put_action = "iam:PutRolePermissionsBoundary"
+    elif target.kind == "user":
         delete_action = "iam:DeleteUserPermissionsBoundary"
+        put_action = "iam:PutUserPermissionsBoundary"
     else:
-        return False, None
+        return None, None, None
 
-    can_del, src = is_action_allowed(
-        principal, delete_action, resource=principal.arn, group_policies=gpols
-    )
-    if not can_del:
-        return False, None
-
-    # Check if identity policies WITHOUT the boundary grant admin or iam:*
+    # Check if target's identity policies WITHOUT the boundary grant admin or iam:*
     latent_admin, _ = evaluate_policies(
-        list(principal.policies) + gpols, action="iam:AttachRolePolicy", resource="*"
+        list(target.policies) + target_gpols, action="iam:AttachRolePolicy", resource="*"
     )
     latent_star, _ = evaluate_policies(
-        list(principal.policies) + gpols, action="s3:DeleteBucket", resource="*"
+        list(target.policies) + target_gpols, action="s3:DeleteBucket", resource="*"
     )
-    if latent_admin or latent_star:
-        return True, src
-    return False, None
+    if not (latent_admin or latent_star):
+        return None, None, None
+
+    can_del, src = is_action_allowed(
+        actor, delete_action, resource=target.arn, group_policies=actor_gpols
+    )
+    if can_del:
+        return "DELETE_PERMISSIONS_BOUNDARY", delete_action, src
+
+    can_put, src = is_action_allowed(
+        actor, put_action, resource=target.arn, group_policies=actor_gpols
+    )
+    if can_put:
+        return "PUT_PERMISSIONS_BOUNDARY", put_action, src
+
+    return None, None, None
 
 
 def _has_policy_version_escalation(
@@ -196,10 +229,10 @@ def build_attack_graph(env: Environment) -> nx.DiGraph:
                     ),
                 )
 
-        # Overbroad external trust policy -> role
+        # Overbroad external or unconditioned cross-account trust policy -> role
         if p.kind == "role":
-            is_open, trust_src = _has_external_open_trust(p)
-            if is_open:
+            trust_tech, trust_src = _has_external_open_trust(p)
+            if trust_tech == "OVERBROAD_TRUST_POLICY":
                 _add_step_edge(
                     graph,
                     AttackStep(
@@ -211,6 +244,22 @@ def build_attack_graph(env: Environment) -> nx.DiGraph:
                         description=(
                             f"Role {p.name} trusts Principal '*' without ExternalId or "
                             f"account/org restrictions."
+                        ),
+                        policy_source=trust_src,
+                    ),
+                )
+            elif trust_tech == "CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID":
+                _add_step_edge(
+                    graph,
+                    AttackStep(
+                        source=EXTERNAL_NODE,
+                        target=p.id,
+                        technique="CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID",
+                        mitre_id="T1199",
+                        required_actions=["sts:AssumeRole"],
+                        description=(
+                            f"Role {p.name} trusts an external AWS account root without "
+                            f"sts:ExternalId or PrincipalArn/OrgID conditions."
                         ),
                         policy_source=trust_src,
                     ),
@@ -345,34 +394,178 @@ def build_attack_graph(env: Environment) -> nx.DiGraph:
                 ),
             )
 
-        # 6. DeleteRolePermissionsBoundary / DeleteUserPermissionsBoundary
-        ok_del_b, src = _can_break_boundary_for_admin(p, env)
-        if ok_del_b:
-            del_act = (
-                "iam:DeleteRolePermissionsBoundary"
-                if p.kind == "role"
-                else "iam:DeleteUserPermissionsBoundary"
+        # 6. Delete/PutRolePermissionsBoundary / Delete/PutUserPermissionsBoundary (self)
+        brk_tech, brk_act, src = _can_break_boundary_for_admin(p, p, gpols, gpols)
+        if brk_tech and brk_act:
+            desc = (
+                f"{p.id} can remove its own permission boundary to expose latent "
+                f"admin-level identity permissions."
+                if brk_tech == "DELETE_PERMISSIONS_BOUNDARY"
+                else f"{p.id} can overwrite its own permission boundary via {brk_act} "
+                f"to expose latent admin-level identity permissions."
             )
             _add_step_edge(
                 graph,
                 AttackStep(
                     source=p.id,
                     target=ADMIN_NODE,
-                    technique="DELETE_PERMISSIONS_BOUNDARY",
+                    technique=brk_tech,
                     mitre_id="T1562.001",
-                    required_actions=[del_act],
-                    description=(
-                        f"{p.id} can remove its own permission boundary to expose latent "
-                        f"admin-level identity permissions."
-                    ),
+                    required_actions=[brk_act],
+                    description=desc,
                     policy_source=src,
                 ),
             )
+
+        # J. Existing Lambda function code hijack (lambda:UpdateFunctionCode without PassRole)
+        for res_addr, res_info in env.resources.items():
+            if res_info.get("type") != "aws_lambda_function":
+                continue
+            vals = res_info.get("values") or {}
+            role_arn = str(vals.get("role") or "")
+            if not role_arn:
+                continue
+            fn_name = str(vals.get("function_name") or res_info.get("name") or "*")
+            fn_arn = str(vals.get("arn") or f"arn:aws:lambda:*:{env.account_id}:function:{fn_name}")
+            target_role = next(
+                (cand for cand in principals_list if cand.kind == "role" and cand.arn == role_arn),
+                None,
+            )
+            if target_role is None or target_role.id == p.id:
+                continue
+            can_upd_fn, fn_src = is_action_allowed(
+                p, "lambda:UpdateFunctionCode", resource=fn_arn, group_policies=gpols
+            )
+            if can_upd_fn:
+                _add_step_edge(
+                    graph,
+                    AttackStep(
+                        source=p.id,
+                        target=target_role.id,
+                        technique="UPDATE_LAMBDA_CODE",
+                        mitre_id="T1078.004",
+                        required_actions=["lambda:UpdateFunctionCode"],
+                        description=(
+                            f"{p.id} can overwrite code in Lambda function {fn_name} ({res_addr}) "
+                            f"to execute with {target_role.id}'s privileges."
+                        ),
+                        policy_source=fn_src,
+                    ),
+                )
+
+        has_direct_admin = graph.has_edge(p.id, ADMIN_NODE)
 
         # --- Principal-to-Principal Lateral / Escalation Hops ---
         for target in principals_list:
             if target.id == p.id:
                 continue
+            target_gpols = _group_policies_for(target, env)
+
+            # Targeted boundary bypass on another principal
+            if target.permission_boundary is not None:
+                t_brk_tech, t_brk_act, t_src = _can_break_boundary_for_admin(
+                    p, target, gpols, target_gpols
+                )
+                if t_brk_tech and t_brk_act:
+                    _add_step_edge(
+                        graph,
+                        AttackStep(
+                            source=p.id,
+                            target=target.id,
+                            technique=t_brk_tech,
+                            mitre_id="T1562.001",
+                            required_actions=[t_brk_act],
+                            description=(
+                                f"{p.id} can modify {target.id}'s permission boundary via "
+                                f"{t_brk_act} to unlock latent admin permissions."
+                            ),
+                            policy_source=t_src,
+                        ),
+                    )
+
+            # Targeted Attach*Policy / Put*Policy on another principal (when not already '*' to admin)
+            if not has_direct_admin:
+                if target.kind == "role":
+                    for act, tech in (
+                        ("iam:AttachRolePolicy", "ATTACH_ROLE_POLICY"),
+                        ("iam:PutRolePolicy", "PUT_INLINE_POLICY"),
+                    ):
+                        ok_t, src_t = is_action_allowed(p, act, resource=target.arn, group_policies=gpols)
+                        if ok_t:
+                            _add_step_edge(
+                                graph,
+                                AttackStep(
+                                    source=p.id,
+                                    target=target.id,
+                                    technique=tech,
+                                    mitre_id="T1098.003",
+                                    required_actions=[act],
+                                    description=f"{p.id} can escalate {target.id} via {act}.",
+                                    policy_source=src_t,
+                                ),
+                            )
+                elif target.kind == "user":
+                    for act, tech in (
+                        ("iam:AttachUserPolicy", "ATTACH_USER_POLICY"),
+                        ("iam:PutUserPolicy", "PUT_INLINE_POLICY"),
+                    ):
+                        ok_t, src_t = is_action_allowed(p, act, resource=target.arn, group_policies=gpols)
+                        if ok_t:
+                            _add_step_edge(
+                                graph,
+                                AttackStep(
+                                    source=p.id,
+                                    target=target.id,
+                                    technique=tech,
+                                    mitre_id="T1098.003",
+                                    required_actions=[act],
+                                    description=f"{p.id} can escalate {target.id} via {act}.",
+                                    policy_source=src_t,
+                                ),
+                            )
+                elif target.kind == "group":
+                    for act, tech in (
+                        ("iam:AttachGroupPolicy", "ATTACH_GROUP_POLICY"),
+                        ("iam:PutGroupPolicy", "PUT_INLINE_POLICY"),
+                    ):
+                        ok_t, src_t = is_action_allowed(p, act, resource=target.arn, group_policies=gpols)
+                        if ok_t:
+                            _add_step_edge(
+                                graph,
+                                AttackStep(
+                                    source=p.id,
+                                    target=target.id,
+                                    technique=tech,
+                                    mitre_id="T1098.003",
+                                    required_actions=[act],
+                                    description=f"{p.id} can escalate {target.id} via {act}.",
+                                    policy_source=src_t,
+                                ),
+                            )
+
+                # Targeted CreatePolicyVersion on a managed policy attached to target
+                for tpol in list(target.policies) + target_gpols:
+                    if tpol.policy_type == "managed":
+                        ok_tcpv, src_tcpv = is_action_allowed(
+                            p, "iam:CreatePolicyVersion", resource=tpol.arn, group_policies=gpols
+                        )
+                        if ok_tcpv:
+                            _add_step_edge(
+                                graph,
+                                AttackStep(
+                                    source=p.id,
+                                    target=target.id,
+                                    technique="CREATE_POLICY_VERSION",
+                                    mitre_id="T1098.001",
+                                    required_actions=["iam:CreatePolicyVersion"],
+                                    description=(
+                                        f"{p.id} can modify managed policy {tpol.name} attached "
+                                        f"to {target.id}."
+                                    ),
+                                    policy_source=src_tcpv,
+                                ),
+                            )
+                            break
 
             # A. sts:AssumeRole (requires both caller permission AND trust policy)
             if target.kind == "role":
@@ -599,6 +792,80 @@ def build_attack_graph(env: Environment) -> nx.DiGraph:
                                 ),
                             )
 
+                # G2. PassRole + ECS RunTask
+                if trust_policy_allows_service(target, "ecs-tasks.amazonaws.com"):
+                    can_pass, pass_src = is_action_allowed(
+                        p,
+                        "iam:PassRole",
+                        resource=target.arn,
+                        context={"iam:PassedToService": "ecs-tasks.amazonaws.com"},
+                        group_policies=gpols,
+                    )
+                    if can_pass:
+                        can_reg, _ = is_action_allowed(
+                            p, "ecs:RegisterTaskDefinition", resource="*", group_policies=gpols
+                        )
+                        can_run, _ = is_action_allowed(
+                            p, "ecs:RunTask", resource="*", group_policies=gpols
+                        )
+                        if can_reg and can_run:
+                            _add_step_edge(
+                                graph,
+                                AttackStep(
+                                    source=p.id,
+                                    target=target.id,
+                                    technique="PASSROLE_ECS",
+                                    mitre_id="T1078.004",
+                                    required_actions=[
+                                        "iam:PassRole",
+                                        "ecs:RegisterTaskDefinition",
+                                        "ecs:RunTask",
+                                    ],
+                                    description=(
+                                        f"{p.id} can register and run an ECS task with {target.id} "
+                                        f"to execute code with {target.name}'s privileges."
+                                    ),
+                                    policy_source=pass_src,
+                                ),
+                            )
+
+                # G3. PassRole + CodeBuild
+                if trust_policy_allows_service(target, "codebuild.amazonaws.com"):
+                    can_pass, pass_src = is_action_allowed(
+                        p,
+                        "iam:PassRole",
+                        resource=target.arn,
+                        context={"iam:PassedToService": "codebuild.amazonaws.com"},
+                        group_policies=gpols,
+                    )
+                    if can_pass:
+                        can_cb_create, _ = is_action_allowed(
+                            p, "codebuild:CreateProject", resource="*", group_policies=gpols
+                        )
+                        can_cb_start, _ = is_action_allowed(
+                            p, "codebuild:StartBuild", resource="*", group_policies=gpols
+                        )
+                        if can_cb_create and can_cb_start:
+                            _add_step_edge(
+                                graph,
+                                AttackStep(
+                                    source=p.id,
+                                    target=target.id,
+                                    technique="PASSROLE_CODEBUILD",
+                                    mitre_id="T1078.004",
+                                    required_actions=[
+                                        "iam:PassRole",
+                                        "codebuild:CreateProject",
+                                        "codebuild:StartBuild",
+                                    ],
+                                    description=(
+                                        f"{p.id} can create and execute a CodeBuild project using "
+                                        f"{target.id} to run code with {target.name}'s privileges."
+                                    ),
+                                    policy_source=pass_src,
+                                ),
+                            )
+
             # H. AddUserToGroup -> group
             if target.kind == "group":
                 can_add, src = is_action_allowed(
@@ -620,7 +887,7 @@ def build_attack_graph(env: Environment) -> nx.DiGraph:
                         ),
                     )
 
-            # I. CreateAccessKey -> target user
+            # I. CreateAccessKey / CreateLoginProfile / UpdateLoginProfile -> target user
             if target.kind == "user":
                 can_key, src = is_action_allowed(
                     p, "iam:CreateAccessKey", resource=target.arn, group_policies=gpols
@@ -640,5 +907,33 @@ def build_attack_graph(env: Environment) -> nx.DiGraph:
                             policy_source=src,
                         ),
                     )
+                for lp_act, lp_tech, lp_desc in (
+                    (
+                        "iam:CreateLoginProfile",
+                        "CREATE_LOGIN_PROFILE",
+                        f"{p.id} can create a console login password for user {target.name}.",
+                    ),
+                    (
+                        "iam:UpdateLoginProfile",
+                        "UPDATE_LOGIN_PROFILE",
+                        f"{p.id} can reset the console login password for user {target.name}.",
+                    ),
+                ):
+                    can_lp, lp_src = is_action_allowed(
+                        p, lp_act, resource=target.arn, group_policies=gpols
+                    )
+                    if can_lp:
+                        _add_step_edge(
+                            graph,
+                            AttackStep(
+                                source=p.id,
+                                target=target.id,
+                                technique=lp_tech,
+                                mitre_id="T1098.001",
+                                required_actions=[lp_act],
+                                description=lp_desc,
+                                policy_source=lp_src,
+                            ),
+                        )
 
     return graph

@@ -106,6 +106,16 @@ class ScanResult(BaseModel):
     runtime_ms: float = 0.0
 
 
+class ScanDiff(BaseModel):
+    """Comparison of IAM attack-path findings between a base and head Terraform plan."""
+
+    base_path: str
+    head_path: str
+    new_findings: list[Finding] = Field(default_factory=list)
+    resolved_findings: list[Finding] = Field(default_factory=list)
+    unchanged_count: int = 0
+
+
 class ShrinkResult(BaseModel):
     """Outcome of shrinking an IAM policy using CloudTrail usage logs."""
 

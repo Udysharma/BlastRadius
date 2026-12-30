@@ -126,6 +126,18 @@ AWS_ACTION_CATALOG: tuple[str, ...] = (
     "ssm:GetParameters",
     "ssm:PutParameter",
     "ssm:SendCommand",
+    # ECS / CodeBuild
+    "ecs:DescribeTasks",
+    "ecs:ListClusters",
+    "ecs:ListTaskDefinitions",
+    "ecs:RegisterTaskDefinition",
+    "ecs:RunTask",
+    "ecs:StopTask",
+    "codebuild:BatchGetProjects",
+    "codebuild:CreateProject",
+    "codebuild:DeleteProject",
+    "codebuild:ListProjects",
+    "codebuild:StartBuild",
     # Logs / DynamoDB / SQS / SNS
     "logs:CreateLogGroup",
     "logs:CreateLogStream",
@@ -251,7 +263,15 @@ def expand_policy_effective_actions(
                     matched.add(act)
 
         if stmt.effect == "Deny":
-            denied.update(matched)
+            # Only subtract unconditional wildcard Denys from the global action count;
+            # resource-scoped or conditional Denys remain enforced in the shrunk policy.
+            is_unconditional_global = (
+                not stmt.conditions
+                and not stmt.not_resources
+                and (not stmt.resources or "*" in stmt.resources)
+            )
+            if is_unconditional_global:
+                denied.update(matched)
         else:
             allowed.update(matched)
 
@@ -288,9 +308,15 @@ def synthesize_shrunk_policy(
             if stmt.actions:
                 deny_obj["Action"] = stmt.actions if len(stmt.actions) > 1 else stmt.actions[0]
             if stmt.not_actions:
-                deny_obj["NotAction"] = stmt.not_actions
+                deny_obj["NotAction"] = (
+                    stmt.not_actions if len(stmt.not_actions) > 1 else stmt.not_actions[0]
+                )
             if stmt.resources:
                 deny_obj["Resource"] = stmt.resources if len(stmt.resources) > 1 else stmt.resources[0]
+            if stmt.not_resources:
+                deny_obj["NotResource"] = (
+                    stmt.not_resources if len(stmt.not_resources) > 1 else stmt.not_resources[0]
+                )
             if stmt.conditions:
                 deny_obj["Condition"] = stmt.conditions
             new_statements.append(deny_obj)

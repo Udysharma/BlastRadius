@@ -71,3 +71,55 @@ def test_shrink_preserves_explicit_deny_statements() -> None:
     assert deny_stmts[0]["Sid"] == "DenyDelete"
     allow_stmts = [s for s in stmts if s["Effect"] == "Allow"]
     assert allow_stmts[0]["Resource"] == "arn:aws:s3:::my-bucket/file.txt"
+
+
+def test_shrink_preserves_not_resource_on_deny_and_scoped_deny_counts() -> None:
+    plan = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "aws_iam_user.u",
+                        "type": "aws_iam_user",
+                        "name": "u",
+                        "values": {"name": "dev-u", "arn": "arn:aws:iam::123456789012:user/dev-u"},
+                    },
+                    {
+                        "address": "aws_iam_user_policy.up",
+                        "type": "aws_iam_user_policy",
+                        "name": "up",
+                        "values": {
+                            "user": "dev-u",
+                            "name": "up",
+                            "policy": {
+                                "Version": "2012-10-17",
+                                "Statement": [
+                                    {"Effect": "Allow", "Action": "s3:*", "Resource": "*"},
+                                    {
+                                        "Sid": "DenyOutsideProd",
+                                        "Effect": "Deny",
+                                        "Action": "s3:DeleteBucket",
+                                        "NotResource": "arn:aws:s3:::sandbox-*",
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                ]
+            }
+        }
+    }
+    env = parse_terraform_plan(plan)
+    events = [
+        {
+            "eventSource": "s3.amazonaws.com",
+            "eventName": "DeleteBucket",
+            "userIdentity": {"arn": "arn:aws:iam::123456789012:user/dev-u"},
+            "resources": [{"ARN": "arn:aws:s3:::sandbox-temp"}],
+        }
+    ]
+    res = shrink_principal_policies(env, "user:dev-u", events)[0]
+    deny_stmts = [s for s in res.shrunk_document["Statement"] if s["Effect"] == "Deny"]
+    assert len(deny_stmts) == 1
+    assert deny_stmts[0]["NotResource"] == "arn:aws:s3:::sandbox-*"
+    assert "s3:DeleteBucket" in res.kept_actions

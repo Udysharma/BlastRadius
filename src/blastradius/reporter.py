@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from . import __version__
-from .models import Finding, ScanResult, ShrinkResult
+from .models import Finding, ScanDiff, ScanResult, ShrinkResult
 
 
 def _mermaid_id(label: str) -> str:
@@ -15,6 +15,10 @@ def _mermaid_id(label: str) -> str:
     if clean and clean[0].isdigit():
         clean = "n_" + clean
     return clean or "node"
+
+
+def _mermaid_label(label: str) -> str:
+    return label.replace('"', "'").replace("[", "(").replace("]", ")").replace("\n", " ")
 
 
 def _format_mermaid(findings: list[Finding]) -> str:
@@ -28,14 +32,16 @@ def _format_mermaid(findings: list[Finding]) -> str:
             if edge_key in seen_edges:
                 continue
             seen_edges.add(edge_key)
-            src_lbl = step.source.replace('"', "'")
-            dst_lbl = step.target.replace('"', "'")
+            src_lbl = _mermaid_label(step.source)
+            dst_lbl = _mermaid_label(step.target)
             lines.append(
                 f'    {src_id}["{src_lbl}"] -->|"{step.technique}"| {dst_id}["{dst_lbl}"]'
             )
     if len(lines) == 2:
         lines.append('    clean["No escalation paths detected"]')
     lines.append("```")
+    if len(findings) > 8:
+        lines.append(f"\n*Showing attack edges for top 8 of {len(findings)} paths.*")
     return "\n".join(lines)
 
 
@@ -140,7 +146,7 @@ def render_sarif(result: ScanResult) -> str:
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": str(result.input_path)},
+                            "artifactLocation": {"uri": str(result.input_path).replace("\\", "/")},
                         },
                         "logicalLocations": [
                             {
@@ -177,6 +183,9 @@ def render_sarif(result: ScanResult) -> str:
 def render_shrink_text(results: list[ShrinkResult]) -> str:
     """Render least-privilege shrink results for terminal output."""
     lines = [f"BlastRadius v{__version__} — Least-Privilege Policy Shrink Report", "-" * 72]
+    if not results:
+        lines.append("No attached identity policies found for the specified principal.")
+        return "\n".join(lines)
     for r in results:
         status = "YES" if r.escalation_broken else ("N/A (no initial path)" if r.paths_before == 0 else "NO")
         lines.extend(
@@ -190,6 +199,69 @@ def render_shrink_text(results: list[ShrinkResult]) -> str:
                 "",
             ]
         )
+    return "\n".join(lines).rstrip()
+
+
+def render_diff_text(diff: ScanDiff) -> str:
+    """Render a plan-to-plan attack-path diff for terminal output."""
+    lines = [
+        f"BlastRadius v{__version__} — Attack-Path Plan Diff",
+        f"Base: {diff.base_path} | Head: {diff.head_path}",
+        (
+            f"New: {len(diff.new_findings)} | Resolved: {len(diff.resolved_findings)} | "
+            f"Unchanged: {diff.unchanged_count}"
+        ),
+        "-" * 72,
+    ]
+    if not diff.new_findings and not diff.resolved_findings:
+        lines.append("PASS: No new or resolved attack paths between base and head.")
+        return "\n".join(lines)
+    if diff.new_findings:
+        lines.append(f"NEW ATTACK PATHS ({len(diff.new_findings)}):\n")
+        for f in diff.new_findings:
+            lines.append(f"  + [{f.severity}] {f.id} — {f.title}")
+            for ev in f.evidence:
+                lines.append(f"      {ev}")
+            lines.append(f"      Fix: {f.remediation_hint}\n")
+    if diff.resolved_findings:
+        lines.append(f"RESOLVED ATTACK PATHS ({len(diff.resolved_findings)}):\n")
+        for f in diff.resolved_findings:
+            lines.append(f"  - [{f.severity}] {f.id} — {f.title}")
+    return "\n".join(lines).rstrip()
+
+
+def render_diff_markdown(diff: ScanDiff) -> str:
+    """Render a plan-to-plan attack-path diff as Markdown for PR comments."""
+    status = (
+        f"**FAIL** — {len(diff.new_findings)} new attack path(s) introduced"
+        if diff.new_findings
+        else "**PASS** — No new IAM attack paths introduced"
+    )
+    lines = [
+        "## BlastRadius Pre-Deploy IAM Diff",
+        "",
+        f"- **Status:** {status}",
+        f"- **Base:** `{diff.base_path}` → **Head:** `{diff.head_path}`",
+        f"- **Summary:** `+{len(diff.new_findings)}` new, `-{len(diff.resolved_findings)}` resolved, `{diff.unchanged_count}` unchanged",
+        "",
+    ]
+    if diff.new_findings:
+        lines.append("### New Attack Paths")
+        lines.append(_format_mermaid(diff.new_findings))
+        lines.append("")
+        lines.append("| Severity | ID | Source | Technique | MITRE | Remediation |")
+        lines.append("|---|---|---|---|---|---|")
+        for f in diff.new_findings:
+            rem = f.remediation_hint.replace("|", "\\|")
+            lines.append(
+                f"| **{f.severity}** | `{f.id}` | `{f.source_principal}` | "
+                f"`{f.technique}` | `{f.mitre_id}` | {rem} |"
+            )
+        lines.append("")
+    if diff.resolved_findings:
+        lines.append("### Resolved Attack Paths")
+        for f in diff.resolved_findings:
+            lines.append(f"- `{f.id}` ({f.severity}) — {f.title}")
     return "\n".join(lines).rstrip()
 
 

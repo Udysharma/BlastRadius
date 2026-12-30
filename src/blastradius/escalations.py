@@ -8,7 +8,7 @@ import time
 import networkx as nx
 
 from .graph import ADMIN_NODE, EXTERNAL_NODE, build_attack_graph
-from .models import AttackStep, Environment, Finding, ScanResult, Severity
+from .models import AttackStep, Environment, Finding, ScanDiff, ScanResult, Severity
 
 REMEDIATION_HINTS: dict[str, str] = {
     "PASSROLE_LAMBDA": (
@@ -29,6 +29,28 @@ REMEDIATION_HINTS: dict[str, str] = {
     ),
     "PASSROLE_SAGEMAKER": (
         "Restrict iam:PassRole to a scoped SageMaker execution role with a permissions boundary."
+    ),
+    "PASSROLE_ECS": (
+        "Scope iam:PassRole with Condition iam:PassedToService = ecs-tasks.amazonaws.com "
+        "and restrict task roles to least privilege with a permissions boundary."
+    ),
+    "PASSROLE_CODEBUILD": (
+        "Scope iam:PassRole with Condition iam:PassedToService = codebuild.amazonaws.com "
+        "and never attach admin privileges to CodeBuild service roles."
+    ),
+    "UPDATE_LAMBDA_CODE": (
+        "Restrict lambda:UpdateFunctionCode to dedicated CI/CD roles and avoid attaching "
+        "admin-level execution roles to Lambda functions."
+    ),
+    "CREATE_LOGIN_PROFILE": (
+        "Remove iam:CreateLoginProfile on privileged users and enforce federated SSO with MFA."
+    ),
+    "UPDATE_LOGIN_PROFILE": (
+        "Remove iam:UpdateLoginProfile on privileged users and enforce federated SSO with MFA."
+    ),
+    "PUT_PERMISSIONS_BOUNDARY": (
+        "Explicitly Deny iam:PutRolePermissionsBoundary and iam:PutUserPermissionsBoundary "
+        "unless constrained to the approved boundary policy ARN."
     ),
     "ATTACH_ROLE_POLICY": (
         "Remove wildcard iam:AttachRolePolicy or add an explicit Deny / iam:PolicyARN condition "
@@ -68,6 +90,10 @@ REMEDIATION_HINTS: dict[str, str] = {
         "Replace Principal '*' with specific account/role ARNs and require sts:ExternalId "
         "for cross-account AssumeRole."
     ),
+    "CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID": (
+        "Add a Condition requiring sts:ExternalId (or aws:PrincipalArn / aws:PrincipalOrgID) "
+        "to prevent confused-deputy cross-account AssumeRole."
+    ),
 }
 
 
@@ -80,22 +106,31 @@ def _select_edge_step(steps: list[AttackStep]) -> AttackStep:
     """Choose the highest-signal step when parallel edges exist between two nodes."""
     priority = {
         "OVERBROAD_TRUST_POLICY": 0,
-        "DELETE_PERMISSIONS_BOUNDARY": 1,
-        "SET_DEFAULT_POLICY_VERSION": 2,
-        "CREATE_POLICY_VERSION": 3,
-        "ATTACH_ROLE_POLICY": 4,
-        "PUT_INLINE_POLICY": 5,
-        "UPDATE_ASSUME_ROLE_POLICY": 6,
-        "PASSROLE_LAMBDA": 7,
-        "PASSROLE_CLOUDFORMATION": 8,
-        "PASSROLE_EC2": 9,
-        "PASSROLE_GLUE": 10,
-        "PASSROLE_SAGEMAKER": 11,
-        "CREATE_ACCESS_KEY": 12,
-        "ADD_USER_TO_GROUP": 13,
-        "ASSUME_ROLE": 14,
-        "GROUP_MEMBERSHIP": 15,
-        "EFFECTIVE_ADMIN": 16,
+        "CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID": 1,
+        "DELETE_PERMISSIONS_BOUNDARY": 2,
+        "PUT_PERMISSIONS_BOUNDARY": 3,
+        "SET_DEFAULT_POLICY_VERSION": 4,
+        "CREATE_POLICY_VERSION": 5,
+        "ATTACH_ROLE_POLICY": 6,
+        "ATTACH_USER_POLICY": 7,
+        "ATTACH_GROUP_POLICY": 8,
+        "PUT_INLINE_POLICY": 9,
+        "UPDATE_ASSUME_ROLE_POLICY": 10,
+        "PASSROLE_LAMBDA": 11,
+        "UPDATE_LAMBDA_CODE": 12,
+        "PASSROLE_CLOUDFORMATION": 13,
+        "PASSROLE_ECS": 14,
+        "PASSROLE_CODEBUILD": 15,
+        "PASSROLE_EC2": 16,
+        "PASSROLE_GLUE": 17,
+        "PASSROLE_SAGEMAKER": 18,
+        "CREATE_ACCESS_KEY": 19,
+        "CREATE_LOGIN_PROFILE": 20,
+        "UPDATE_LOGIN_PROFILE": 21,
+        "ADD_USER_TO_GROUP": 22,
+        "ASSUME_ROLE": 23,
+        "GROUP_MEMBERSHIP": 24,
+        "EFFECTIVE_ADMIN": 25,
     }
     return min(steps, key=lambda s: priority.get(s.technique, 99))
 
@@ -135,14 +170,18 @@ def analyze_environment(
     for src in candidate_sources:
         if src not in graph or ADMIN_NODE not in graph:
             continue
+        paths: list[list[str]] = []
         try:
-            paths = list(nx.all_simple_paths(graph, source=src, target=ADMIN_NODE, cutoff=max_hops))
+            for node_path in nx.shortest_simple_paths(graph, source=src, target=ADMIN_NODE):
+                if len(node_path) - 1 > max_hops:
+                    break
+                paths.append(node_path)
+                if len(paths) >= 10:
+                    break
         except nx.NetworkXNoPath:
             continue
 
-        # Sort shortest paths first and cap per-source explosion
-        paths.sort(key=len)
-        for node_path in paths[:10]:
+        for node_path in paths:
             steps: list[AttackStep] = []
             for u, v in zip(node_path, node_path[1:]):
                 edge_steps: list[AttackStep] = graph[u][v]["steps"]
@@ -203,17 +242,29 @@ def analyze_environment(
                 )
             )
 
-    # Also detect standalone OVERBROAD_TRUST_POLICY on non-admin roles
+    # Also detect standalone OVERBROAD_TRUST_POLICY / CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID on non-admin roles
     if EXTERNAL_NODE in graph:
         for nbr in graph.successors(EXTERNAL_NODE):
             if any(f.source_principal == EXTERNAL_NODE and any(s.target == nbr for s in f.steps) for f in findings):
                 continue
             step = _select_edge_step(graph[EXTERNAL_NODE][nbr]["steps"])
+            is_cross_acct = step.technique == "CROSS_ACCOUNT_TRUST_NO_EXTERNAL_ID"
+            severity: Severity = "MEDIUM" if is_cross_acct else "HIGH"
+            title = (
+                f"Cross-account trust policy missing ExternalId on {nbr}"
+                if is_cross_acct
+                else f"Overbroad cross-account trust policy on {nbr}"
+            )
+            detail = (
+                "unconditioned external AWS account trust"
+                if is_cross_acct
+                else "unrestricted Principal '*' in trust policy"
+            )
             findings.append(
                 Finding(
                     id=_finding_id(EXTERNAL_NODE, nbr, [step.technique]),
-                    severity="HIGH",
-                    title=f"Overbroad cross-account trust policy on {nbr}",
+                    severity=severity,
+                    title=title,
                     source_principal=EXTERNAL_NODE,
                     target_principal=nbr,
                     technique=step.technique,
@@ -221,9 +272,11 @@ def analyze_environment(
                     steps=[step],
                     evidence=[
                         f"Path: {EXTERNAL_NODE} -> {nbr}",
-                        f"{step.technique} ({step.mitre_id}): unrestricted Principal '*' in trust policy",
+                        f"{step.technique} ({step.mitre_id}): {detail}",
                     ],
-                    remediation_hint=REMEDIATION_HINTS["OVERBROAD_TRUST_POLICY"],
+                    remediation_hint=REMEDIATION_HINTS.get(
+                        step.technique, REMEDIATION_HINTS["OVERBROAD_TRUST_POLICY"]
+                    ),
                 )
             )
 
@@ -246,3 +299,28 @@ def analyze_environment(
         runtime_ms=runtime_ms,
     )
     return result, graph
+
+
+def diff_scan_results(base: ScanResult, head: ScanResult) -> ScanDiff:
+    """Compare two ScanResults by finding ID to surface newly introduced and resolved paths."""
+    base_by_id = {f.id: f for f in base.findings}
+    head_by_id = {f.id: f for f in head.findings}
+
+    sev_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    new_findings = sorted(
+        (f for fid, f in head_by_id.items() if fid not in base_by_id),
+        key=lambda f: (sev_order.get(f.severity, 9), f.id),
+    )
+    resolved_findings = sorted(
+        (f for fid, f in base_by_id.items() if fid not in head_by_id),
+        key=lambda f: (sev_order.get(f.severity, 9), f.id),
+    )
+    unchanged_count = len(set(base_by_id) & set(head_by_id))
+
+    return ScanDiff(
+        base_path=base.input_path,
+        head_path=head.input_path,
+        new_findings=new_findings,
+        resolved_findings=resolved_findings,
+        unchanged_count=unchanged_count,
+    )
