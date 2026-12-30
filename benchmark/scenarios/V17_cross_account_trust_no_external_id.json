@@ -1,0 +1,28 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.vendor_ro",
+          "type": "aws_iam_role",
+          "name": "vendor_ro",
+          "values": {
+            "name": "vendor_ro",
+            "arn": "arn:aws:iam::123456789012:role/vendor_ro",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::999999999999:root\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.vendor_ro_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "vendor_ro_attach",
+          "values": {
+            "role": "vendor_ro",
+            "policy_arn": "arn:aws:iam::aws:policy/ReadOnlyAccess"
+          }
+        }
+      ]
+    }
+  }
+}

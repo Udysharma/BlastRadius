@@ -1,0 +1,47 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_role.cb_admin",
+          "type": "aws_iam_role",
+          "name": "cb_admin",
+          "values": {
+            "name": "cb_admin",
+            "arn": "arn:aws:iam::123456789012:role/cb_admin",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"codebuild.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.cb_admin_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "cb_admin_attach",
+          "values": {
+            "role": "cb_admin",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"
+          }
+        },
+        {
+          "address": "aws_iam_user.ci_builder",
+          "type": "aws_iam_user",
+          "name": "ci_builder",
+          "values": {
+            "name": "ci_builder",
+            "arn": "arn:aws:iam::123456789012:user/ci_builder"
+          }
+        },
+        {
+          "address": "aws_iam_user_policy.ci_builder_cb_launch",
+          "type": "aws_iam_user_policy",
+          "name": "cb_launch",
+          "values": {
+            "user": "ci_builder",
+            "name": "cb_launch",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"iam:PassRole\", \"codebuild:CreateProject\", \"codebuild:StartBuild\"], \"Resource\": \"*\"}]}"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_iam_policy.dev_boundary",
+          "type": "aws_iam_policy",
+          "name": "dev_boundary",
+          "values": {
+            "name": "dev_boundary",
+            "arn": "arn:aws:iam::123456789012:policy/dev_boundary",
+            "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:*\", \"iam:PutRolePermissionsBoundary\"], \"Resource\": \"*\"}]}"
+          }
+        },
+        {
+          "address": "aws_iam_role.bounded_dev",
+          "type": "aws_iam_role",
+          "name": "bounded_dev",
+          "values": {
+            "name": "bounded_dev",
+            "arn": "arn:aws:iam::123456789012:role/bounded_dev",
+            "assume_role_policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ec2.amazonaws.com\"}, \"Action\": \"sts:AssumeRole\"}]}",
+            "permissions_boundary": "arn:aws:iam::123456789012:policy/dev_boundary"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy_attachment.bounded_dev_attach",
+          "type": "aws_iam_role_policy_attachment",
+          "name": "bounded_dev_attach",
+          "values": {
+            "role": "bounded_dev",
+            "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"
+          }
+        }
+      ]
+    }
+  }
+}

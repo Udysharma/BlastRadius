@@ -1,62 +1,117 @@
 # BlastRadius
 
-**Pre-deploy AWS IAM attack-path simulator and CloudTrail-driven least-privilege policy shrinker.**
+Pre-deploy AWS IAM attack-path simulator, plan diff tool, CloudTrail-driven policy shrinker, and local web dashboard.
 
-BlastRadius reads a Terraform plan JSON (`terraform show -json tfplan.binary`) before infrastructure is deployed, builds a directed IAM permission and trust graph in **NetworkX**, detects **multi-hop privilege-escalation chains** (even when no single policy looks like `"Action": "*"`), and synthesizes a **least-privilege policy patch** from CloudTrail logs — then re-runs the graph to verify the escalation path is broken.
+BlastRadius reads Terraform plan JSON (`terraform show -json tfplan.binary`) before you apply it, builds a directed IAM permission and trust graph with NetworkX, finds multi-hop privilege escalation paths to account admin, and generates least-privilege policy replacements from CloudTrail logs — then re-runs the graph to confirm the path is gone.
 
-Runs **100% offline** with zero AWS credentials, zero paid API keys, and zero cloud bills.
+Everything runs offline with no AWS credentials and no external API calls.
 
----
+## Features
 
-## Why BlastRadius?
+- **IAM policy evaluation (`src/blastradius/iam_eval.py`)**
+  - Case-insensitive action wildcards (`[` and `]` matched literally, matching IAM rules)
+  - ARN wildcard matching, `NotAction`, and `NotResource`
+  - Explicit `Deny` overrides (including inside `is_admin_effective`)
+  - Permission boundaries
+  - Condition evaluation: `iam:PassedToService`, `sts:ExternalId`, `iam:PolicyARN`, `aws:MultiFactorAuthPresent`, `Null`, `Bool`, `String*`, `Arn*`, `IfExists`, `ForAnyValue:`, and `ForAllValues:`
+  - Trust policy evaluation with default `aws:PrincipalArn` / `aws:PrincipalAccount` context and service-trust condition checks
+- **Attack-path detection (`src/blastradius/graph.py`, `src/blastradius/escalations.py`)**
+  - `sts:AssumeRole` chains across users, groups, and roles
+  - `iam:PassRole` with Lambda, EC2, CloudFormation, Glue, SageMaker, ECS, and CodeBuild
+  - `lambda:UpdateFunctionCode` against existing `aws_lambda_function` resources running privileged roles
+  - `iam:Attach*Policy`, `iam:Put*Policy`, and `iam:CreatePolicyVersion` (wildcard and targeted at other principals)
+  - `iam:SetDefaultPolicyVersion` rollback to older privileged versions
+  - `iam:UpdateAssumeRolePolicy` trust hijack
+  - `iam:AddUserToGroup`, `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `iam:UpdateLoginProfile`
+  - `iam:Delete*PermissionsBoundary` and `iam:Put*PermissionsBoundary` unlocking latent admin permissions
+  - Open trust policies (`Principal: "*"`) and unconditioned cross-account root trusts missing `sts:ExternalId`
+  - Shortest-first path search with `nx.shortest_simple_paths` and `max_hops` cutoff
+- **Terraform plan parsing (`src/blastradius/parser.py`)**
+  - Reads `planned_values.root_module`, child modules, `resource_changes[*].change.after`, and `prior_state`
+  - Supports inline policies, managed policies, `aws_iam_policy_attachment` (legacy multi-target), `aws_iam_*_policy_attachment`, group memberships, access keys, permission boundaries, and `aws_lambda_function`
+  - Includes common AWS managed policy definitions for offline evaluation
+- **CloudTrail policy shrinker (`src/blastradius/shrinker.py`)**
+  - Ignores events with `errorCode` (such as `AccessDenied`)
+  - Preserves explicit `Deny` statements including `NotResource` and `Condition`
+  - Scopes `Resource` ARNs when observed in CloudTrail
+  - Re-scans the modified environment to check whether escalation paths dropped to `0` (`--fail-if-unbroken` exits `1` if not)
+- **Plan diff (`blastradius diff`)**
+  - Compares a base plan against a head plan and reports only new, resolved, and unchanged finding IDs
+- **Outputs (`src/blastradius/reporter.py`)**
+  - Terminal text, JSON, Markdown PR comments with Mermaid diagrams, and SARIF v2.1.0 (with POSIX path normalization)
+- **Local web dashboard (`src/blastradius/server.py`, `src/blastradius/web/index.html`)**
+  - Runs on `http://127.0.0.1:2007` using only Python stdlib HTTP server (no Node.js or build step)
+  - Interactive layered SVG attack-path graph (pan, zoom, node inspector, highlight selected finding path, attack-paths-only vs all-nodes toggle)
+  - Scenario picker covering `examples/` and all 28 `benchmark/scenarios/` plans, plus upload/paste custom Terraform plan JSON
+  - Findings filter by severity and search text
+  - In-browser Policy Shrinker, Plan Diff, and copy/download exports (Markdown, SARIF, JSON)
+  - Dark and light theme toggle
 
-Most IaC scanners flag single-line mistakes (like `"Action": "*"`). BlastRadius models how AWS IAM permissions chain together:
-
-- **Real IAM evaluation semantics (`iam_eval.py`)**: case-insensitive action wildcards, ARN matching, `NotAction`/`NotResource`, **explicit `Deny` overrides**, **permission boundaries**, and security-relevant `Condition` keys (`iam:PassedToService`, `sts:ExternalId`, `iam:PolicyARN`, `aws:MultiFactorAuthPresent`, `Null`).
-- **Multi-hop graph reachability (`graph.py`, `escalations.py`)**: catches chains such as:
-  - `sts:AssumeRole` → `iam:PassRole` + `lambda:CreateFunction` + `lambda:InvokeFunction` → Admin
-  - `iam:PassRole` + `ec2:RunInstances` / `cloudformation:CreateStack` / `glue:CreateDevEndpoint` / `sagemaker:CreateNotebookInstance`
-  - `iam:AttachRolePolicy` / `iam:AttachUserPolicy` / `iam:AttachGroupPolicy` / `iam:Put*Policy`
-  - `iam:CreatePolicyVersion` / `iam:SetDefaultPolicyVersion` (stale privileged policy rollback)
-  - `iam:UpdateAssumeRolePolicy` (trust policy hijack)
-  - `iam:AddUserToGroup` (admin group join) & `iam:CreateAccessKey` (key minting on admin user)
-  - `iam:DeleteRolePermissionsBoundary` (unlocking latent admin permissions masked by a boundary)
-  - Overbroad cross-account trust policies (`Principal: "*"` without `sts:ExternalId` / account guard)
-- **CloudTrail-driven least-privilege shrinking (`shrinker.py`)**: ignores `AccessDenied` calls, preserves explicit `Deny` guardrails, scopes `Resource` ARNs where observed, and **verifies post-shrink that attack paths drop to 0**.
-- **CI/CD PR Gate & SARIF (`reporter.py`, `.github/workflows/blastradius.yml`)**: outputs terminal text, JSON, **Markdown PR comments with embedded Mermaid attack-path diagrams**, and **SARIF v2.1.0** for GitHub Code Scanning.
-
----
-
-## Quick Start
+## Install
 
 ```powershell
-# Clone and install
 python -m venv .venv
 .\.venv\Scripts\pip.exe install -e ".[dev]"
-
-# Scan a Terraform plan JSON (Markdown + Mermaid diagram)
-blastradius scan examples/vulnerable_plan.json --format markdown --fail-on CRITICAL
-
-# Output SARIF v2.1.0 for GitHub Code Scanning
-blastradius scan examples/vulnerable_plan.json --format sarif -o results.sarif --fail-on none
-
-# Shrink an over-permissive role using CloudTrail logs and verify the path breaks
-blastradius shrink examples/vulnerable_plan.json `
-  --cloudtrail examples/cloudtrail_dev_deployer.json `
-  --principal role:ci-helper-role
 ```
 
-To generate a plan JSON from a real Terraform project:
+On macOS/Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+## Usage
+
+### Web Dashboard (port 2007)
+
+```bash
+blastradius serve --port 2007
+```
+
+Add `--open` to open `http://127.0.0.1:2007` in your browser automatically.
+
+### Scan a Terraform plan
 
 ```bash
 terraform plan -out=tfplan.binary
 terraform show -json tfplan.binary > tfplan.json
-blastradius scan tfplan.json --format markdown --fail-on HIGH
+
+# Terminal output (exits 1 if any finding is HIGH or CRITICAL)
+blastradius scan tfplan.json --fail-on HIGH
+
+# Markdown PR comment with Mermaid graph
+blastradius scan examples/vulnerable_plan.json --format markdown --fail-on CRITICAL
+
+# SARIF v2.1.0 for GitHub Code Scanning
+blastradius scan examples/vulnerable_plan.json --format sarif -o results.sarif --fail-on none
 ```
 
----
+### Diff two plans in CI
 
-## Example Attack-Path Output
+```bash
+blastradius diff base_plan.json head_plan.json --format markdown --fail-on HIGH
+```
+
+### Shrink a policy from CloudTrail logs
+
+```bash
+blastradius shrink examples/vulnerable_plan.json \
+  --cloudtrail examples/cloudtrail_dev_deployer.json \
+  --principal role:ci-helper-role \
+  --fail-if-unbroken
+```
+
+Check version:
+
+```bash
+blastradius --version
+```
+
+## Example Output
+
+Attack-path diagram generated by `blastradius scan --format markdown`:
 
 ```mermaid
 flowchart LR
@@ -65,7 +120,7 @@ flowchart LR
     role_prod_admin_role["role:prod-admin-role"] -->|"EFFECTIVE_ADMIN"| IAM__ADMIN["IAM::ADMIN"]
 ```
 
-And running `blastradius shrink` on `role:ci-helper-role`:
+Policy shrink output on `role:ci-helper-role`:
 
 ```text
 Principal: role:ci-helper-role | Policy: ci-deploy-policy
@@ -75,58 +130,69 @@ Principal: role:ci-helper-role | Policy: ci-deploy-policy
   Removed (12): iam:PassRole, lambda:AddPermission, lambda:CreateEventSourceMapping, ...
 ```
 
----
+## HTTP API (used by the web dashboard)
 
-## Verified Offline Benchmark Results
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/` | `GET` | Serves the single-page dashboard HTML |
+| `/api/health` | `GET` | Returns `{"status": "ok", "version": "..."}` |
+| `/api/scenarios` | `GET` | Lists bundled plans (`examples/`, `benchmark/scenarios/`) and CloudTrail logs |
+| `/api/scan` | `POST` | Scans a bundled scenario ID or uploaded plan JSON and returns findings, graph, and exports |
+| `/api/shrink` | `POST` | Runs CloudTrail policy shrinking and returns diffs and verification status |
+| `/api/diff` | `POST` | Compares two plans and returns new, resolved, and unchanged findings |
 
-Reproduce with:
+The server binds to `127.0.0.1` by default, rejects path traversal on scenario IDs, and caps request bodies at 10 MB.
+
+## Benchmark Results
+
+Reproduce locally:
 
 ```bash
 python benchmark/run_benchmark.py
 ```
 
-All 20 labeled Terraform plan scenarios (12 vulnerable across multi-hop/single-hop/external-trust/boundary-delete + 8 safe controls including explicit `Deny`, `iam:PassedToService` mismatch, `sts:ExternalId`, and permission boundaries) are written to `benchmark/scenarios/` for inspection.
+28 labeled Terraform plan scenarios (18 vulnerable, 10 safe controls) live in `benchmark/scenarios/`:
 
-| Metric | Measured Result |
+| Metric | Result |
 |---|---|
-| Detection Rate (Recall) | **100.0%** (12/12 TP, 0 FN) |
-| False-Positive Rate | **0.0%** (0 FP, 8/8 TN) |
-| Median Scan Runtime | **0.242 ms** |
-| P95 Scan Runtime | **0.508 ms** |
-| Avg Unused IAM Action Reduction | **85.54%** (4/4 shrink cases) |
+| Detection Rate (Recall) | **100.0%** (18/18 TP, 0 FN) |
+| False-Positive Rate | **0.0%** (0 FP, 10/10 TN) |
+| Median Scan Runtime | **0.954 ms** |
+| P95 Scan Runtime | **2.51 ms** |
+| Avg Unused Action Reduction | **85.54%** (4/4 shrink cases) |
 | Escalation Paths Broken Post-Shrink | **4/4 (100%)** |
 
-> *Note:* Action reduction counts are evaluated deterministically against the built-in 120-action AWS catalog in `src/blastradius/shrinker.py`. These numbers are reproducible on the synthetic benchmark suite in `benchmark/run_benchmark.py` and will naturally vary on real production AWS environments.
+Action reduction is computed deterministically against the action catalog in `src/blastradius/shrinker.py`. Results on real AWS accounts will vary based on policy size and CloudTrail coverage.
 
----
-
-## Running Tests
+## Tests
 
 ```bash
 pytest -v
 ```
 
----
+35 offline tests covering IAM evaluation, graph escalation paths, Terraform plan parsing, policy shrinking, CLI/reporters, and the local web dashboard API.
 
-## Project Structure
+## Layout
 
 ```text
 BlastRadius/
-├── .github/workflows/blastradius.yml   # GitHub Actions CI + PR gate + SARIF upload
+├── .github/workflows/blastradius.yml   # GitHub Actions tests, benchmark, and SARIF upload
 ├── benchmark/
-│   ├── run_benchmark.py                # 20-scenario detection & shrink benchmark harness
-│   └── scenarios/                      # Generated inspectable Terraform plan JSONs
+│   ├── run_benchmark.py                # 28-scenario benchmark script
+│   └── scenarios/                      # Inspectable Terraform plan JSONs
 ├── examples/
-│   ├── vulnerable_plan.json            # Multi-hop demo plan (AssumeRole -> PassRole -> Lambda)
-│   └── cloudtrail_dev_deployer.json    # Sample CloudTrail log (incl. denied PassRole)
+│   ├── vulnerable_plan.json            # Multi-hop demo plan
+│   └── cloudtrail_dev_deployer.json    # Sample CloudTrail log (with denied PassRole)
 ├── src/blastradius/
 │   ├── models.py                       # Pydantic schemas
-│   ├── iam_eval.py                     # AWS IAM evaluation engine
+│   ├── iam_eval.py                     # IAM evaluation engine
 │   ├── parser.py                       # Terraform plan JSON parser
-│   ├── graph.py                        # NetworkX IAM attack-path graph builder
-│   ├── escalations.py                  # Reachability analyzer & remediation hints
-│   ├── shrinker.py                     # CloudTrail least-privilege synthesizer + verifier
-│   ├── reporter.py                     # Text, Markdown (Mermaid), JSON, SARIF formatters
-│   └── cli.py                          # `blastradius` CLI entrypoint
-└── tests/                              # Offline pytest suite (17 tests)
+│   ├── graph.py                        # NetworkX attack-path graph builder
+│   ├── escalations.py                  # Path reachability and plan diff logic
+│   ├── shrinker.py                     # CloudTrail least-privilege policy shrinker
+│   ├── reporter.py                     # Text, Markdown/Mermaid, JSON, and SARIF formatters
+│   ├── server.py                       # Local HTTP API and dashboard server (port 2007)
+│   ├── web/index.html                  # Web dashboard UI
+│   └── cli.py                          # CLI entrypoint (`scan`, `diff`, `shrink`, `serve`)
+└── tests/                              # Offline pytest suite (35 tests)
 ```

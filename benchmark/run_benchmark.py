@@ -622,6 +622,181 @@ def build_scenarios() -> list[dict[str, Any]]:
                 ]
             ),
         },
+        # --- ADDITIONAL VULNERABLE SCENARIOS (v2 expansion) ---
+        {
+            "id": "V13_passrole_ecs_tasks",
+            "expected_vulnerable": True,
+            "plan": _plan(
+                [
+                    _role("ecs_admin", _trust_service("ecs-tasks.amazonaws.com")),
+                    _attach_role("ecs_admin", ADMIN_ARN),
+                    _user("ecs_deployer"),
+                    _user_policy(
+                        "ecs_deployer",
+                        "ecs_launch",
+                        _doc(
+                            [
+                                {
+                                    "Effect": "Allow",
+                                    "Action": ["iam:PassRole", "ecs:RegisterTaskDefinition", "ecs:RunTask"],
+                                    "Resource": "*",
+                                }
+                            ]
+                        ),
+                    ),
+                ]
+            ),
+        },
+        {
+            "id": "V14_passrole_codebuild",
+            "expected_vulnerable": True,
+            "plan": _plan(
+                [
+                    _role("cb_admin", _trust_service("codebuild.amazonaws.com")),
+                    _attach_role("cb_admin", ADMIN_ARN),
+                    _user("ci_builder"),
+                    _user_policy(
+                        "ci_builder",
+                        "cb_launch",
+                        _doc(
+                            [
+                                {
+                                    "Effect": "Allow",
+                                    "Action": ["iam:PassRole", "codebuild:CreateProject", "codebuild:StartBuild"],
+                                    "Resource": "*",
+                                }
+                            ]
+                        ),
+                    ),
+                ]
+            ),
+        },
+        {
+            "id": "V15_update_existing_lambda_code",
+            "expected_vulnerable": True,
+            "plan": _plan(
+                [
+                    _role("fn_admin", _trust_service("lambda.amazonaws.com")),
+                    _attach_role("fn_admin", ADMIN_ARN),
+                    {
+                        "address": "aws_lambda_function.billing",
+                        "type": "aws_lambda_function",
+                        "name": "billing",
+                        "values": {
+                            "function_name": "billing",
+                            "arn": f"arn:aws:lambda:us-east-1:{ACCT}:function:billing",
+                            "role": f"arn:aws:iam::{ACCT}:role/fn_admin",
+                        },
+                    },
+                    _user("fn_dev"),
+                    _user_policy(
+                        "fn_dev",
+                        "upd_fn",
+                        _doc(
+                            [
+                                {
+                                    "Effect": "Allow",
+                                    "Action": "lambda:UpdateFunctionCode",
+                                    "Resource": f"arn:aws:lambda:us-east-1:{ACCT}:function:billing",
+                                }
+                            ]
+                        ),
+                    ),
+                ]
+            ),
+        },
+        {
+            "id": "V16_create_login_profile_on_admin",
+            "expected_vulnerable": True,
+            "plan": _plan(
+                [
+                    _user("admin_user"),
+                    _user_policy(
+                        "admin_user",
+                        "adm",
+                        _doc([{"Effect": "Allow", "Action": "*", "Resource": "*"}]),
+                    ),
+                    _user("helpdesk"),
+                    _user_policy(
+                        "helpdesk",
+                        "lp",
+                        _doc(
+                            [
+                                {
+                                    "Effect": "Allow",
+                                    "Action": "iam:CreateLoginProfile",
+                                    "Resource": f"arn:aws:iam::{ACCT}:user/admin_user",
+                                }
+                            ]
+                        ),
+                    ),
+                ]
+            ),
+        },
+        {
+            "id": "V17_cross_account_trust_no_external_id",
+            "expected_vulnerable": True,
+            "plan": _plan(
+                [
+                    _role("vendor_ro", _trust_aws("arn:aws:iam::999999999999:root")),
+                    _attach_role("vendor_ro", "arn:aws:iam::aws:policy/ReadOnlyAccess"),
+                ]
+            ),
+        },
+        {
+            "id": "V18_put_permissions_boundary",
+            "expected_vulnerable": True,
+            "plan": _plan(
+                [
+                    _policy(
+                        "dev_boundary",
+                        _doc([{"Effect": "Allow", "Action": ["s3:*", "iam:PutRolePermissionsBoundary"], "Resource": "*"}]),
+                    ),
+                    _role(
+                        "bounded_dev",
+                        _trust_service("ec2.amazonaws.com"),
+                        boundary=f"arn:aws:iam::{ACCT}:policy/dev_boundary",
+                    ),
+                    _attach_role("bounded_dev", ADMIN_ARN),
+                ]
+            ),
+        },
+        # --- ADDITIONAL SAFE CONTROLS ---
+        {
+            "id": "S09_cross_account_trust_with_external_id",
+            "expected_vulnerable": False,
+            "plan": _plan(
+                [
+                    _role(
+                        "vendor_guarded",
+                        _trust_aws(
+                            "arn:aws:iam::999999999999:root",
+                            condition={"StringEquals": {"sts:ExternalId": "acme-ext-42"}},
+                        ),
+                    ),
+                    _attach_role("vendor_guarded", "arn:aws:iam::aws:policy/ReadOnlyAccess"),
+                ]
+            ),
+        },
+        {
+            "id": "S10_admin_with_explicit_deny_iam",
+            "expected_vulnerable": False,
+            "plan": _plan(
+                [
+                    _role("guarded_role", _trust_service("ec2.amazonaws.com")),
+                    _role_policy(
+                        "guarded_role",
+                        "no_iam",
+                        _doc(
+                            [
+                                {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"},
+                                {"Effect": "Deny", "Action": "iam:*", "Resource": "*"},
+                            ]
+                        ),
+                    ),
+                ]
+            ),
+        },
     ]
     return scenarios
 
