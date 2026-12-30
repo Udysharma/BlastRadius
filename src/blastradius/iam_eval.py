@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import fnmatch
 import re
+from functools import lru_cache
 from typing import Any
 
 from .models import IAMPolicy, IAMStatement, Principal
@@ -86,14 +86,21 @@ def parse_policy_document(
     )
 
 
-def match_action(pattern: str, action: str) -> bool:
-    """Case-insensitive AWS IAM action wildcard match."""
-    return fnmatch.fnmatchcase(action.lower(), pattern.lower())
-
-
+@lru_cache(maxsize=2048)
 def _wildcard_to_regex(pattern: str) -> re.Pattern[str]:
     escaped = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
     return re.compile(f"^{escaped}$")
+
+
+@lru_cache(maxsize=2048)
+def _wildcard_to_regex_ci(pattern: str) -> re.Pattern[str]:
+    escaped = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+    return re.compile(f"^{escaped}$", re.IGNORECASE)
+
+
+def match_action(pattern: str, action: str) -> bool:
+    """Case-insensitive AWS IAM action wildcard match (treats [] as literals)."""
+    return _wildcard_to_regex_ci(pattern).match(action) is not None
 
 
 def match_resource(pattern: str, resource: str) -> bool:
@@ -102,7 +109,6 @@ def match_resource(pattern: str, resource: str) -> bool:
         return True
     if resource == "*":
         return pattern == "*"
-    # Match service/action prefixes carefully while respecting case on resource names
     return _wildcard_to_regex(pattern).match(resource) is not None
 
 
@@ -122,22 +128,28 @@ def _statement_matches_resource(stmt: IAMStatement, resource: str) -> bool:
     return False
 
 
-def _match_condition_value(op: str, key: str, expected_raw: Any, ctx_val: Any) -> bool:
-    expected_list = _to_list(expected_raw)
-    ctx_str = None if ctx_val is None else str(ctx_val)
-    op_base = op.removesuffix("IfExists")
-    is_if_exists = op.endswith("IfExists")
+def _parse_condition_operator(op: str) -> tuple[str, str | None, bool]:
+    """Parse an IAM condition operator into (base_op, set_qualifier, is_if_exists)."""
+    set_qualifier: str | None = None
+    rem = op
+    for prefix in ("ForAnyValue:", "ForAllValues:"):
+        if rem.startswith(prefix):
+            set_qualifier = prefix[:-1]
+            rem = rem[len(prefix):]
+            break
+    is_if_exists = rem.endswith("IfExists")
+    if is_if_exists:
+        rem = rem.removesuffix("IfExists")
+    return rem, set_qualifier, is_if_exists
 
-    if op_base == "Null":
-        want_null = expected_list[0].lower() == "true" if expected_list else False
-        return (ctx_val is None) == want_null
 
-    if ctx_val is None:
-        return is_if_exists
-
+def _match_single_condition(op_base: str, expected_list: list[str], ctx_val: Any) -> bool:
+    ctx_str = str(ctx_val)
     if op_base == "Bool":
+        if not expected_list:
+            return False
         want_bool = expected_list[0].lower() == "true"
-        got_bool = str(ctx_val).lower() == "true"
+        got_bool = ctx_str.lower() == "true"
         return got_bool == want_bool
 
     if op_base == "StringEquals":
@@ -145,23 +157,49 @@ def _match_condition_value(op: str, key: str, expected_raw: Any, ctx_val: Any) -
     if op_base == "StringNotEquals":
         return all(ctx_str != e for e in expected_list)
     if op_base == "StringEqualsIgnoreCase":
-        return any((ctx_str or "").lower() == e.lower() for e in expected_list)
+        return any(ctx_str.lower() == e.lower() for e in expected_list)
+    if op_base == "StringNotEqualsIgnoreCase":
+        return all(ctx_str.lower() != e.lower() for e in expected_list)
     if op_base == "StringLike":
-        return any(fnmatch.fnmatchcase(ctx_str or "", e) for e in expected_list)
+        return any(_wildcard_to_regex(e).match(ctx_str) is not None for e in expected_list)
     if op_base == "StringNotLike":
-        return all(not fnmatch.fnmatchcase(ctx_str or "", e) for e in expected_list)
+        return all(_wildcard_to_regex(e).match(ctx_str) is None for e in expected_list)
     if op_base == "ArnEquals":
         return any(ctx_str == e for e in expected_list)
     if op_base == "ArnLike":
-        return any(_wildcard_to_regex(e).match(ctx_str or "") is not None for e in expected_list)
+        return any(_wildcard_to_regex(e).match(ctx_str) is not None for e in expected_list)
     if op_base == "ArnNotEquals":
         return all(ctx_str != e for e in expected_list)
     if op_base == "ArnNotLike":
-        return all(_wildcard_to_regex(e).match(ctx_str or "") is None for e in expected_list)
+        return all(_wildcard_to_regex(e).match(ctx_str) is None for e in expected_list)
 
-    # Unknown operator: be conservative for Allow (return False when context lacks proof)
-    # Wait: for Deny statements, unknown conditions shouldn't falsely neutralize a Deny.
+    # Unknown operator: fail closed (return False when context lacks proof)
     return False
+
+
+def _match_condition_value(op: str, key: str, expected_raw: Any, ctx_val: Any) -> bool:
+    expected_list = _to_list(expected_raw)
+    op_base, set_qualifier, is_if_exists = _parse_condition_operator(op)
+
+    if op_base == "Null":
+        if not expected_list:
+            return False
+        want_null = expected_list[0].lower() == "true"
+        return (ctx_val is None) == want_null
+
+    if ctx_val is None:
+        return is_if_exists
+
+    if isinstance(ctx_val, (list, tuple, set)):
+        ctx_items = list(ctx_val)
+        if not ctx_items:
+            return set_qualifier == "ForAllValues" or is_if_exists
+        if set_qualifier == "ForAllValues":
+            return all(_match_single_condition(op_base, expected_list, v) for v in ctx_items)
+        # ForAnyValue or default multi-valued key evaluation: at least one matches
+        return any(_match_single_condition(op_base, expected_list, v) for v in ctx_items)
+
+    return _match_single_condition(op_base, expected_list, ctx_val)
 
 
 def conditions_match(
@@ -277,16 +315,6 @@ def is_admin_effective(
     if allowed_star and allowed_s3 and allowed_kms:
         return True
 
-    # Check direct *:* or AdministratorAccess policy name
-    for p in list(principal.policies) + list(group_policies or []):
-        if p.name == "AdministratorAccess" or p.arn.endswith(":policy/AdministratorAccess"):
-            if principal.permission_boundary is None:
-                return True
-        for stmt in p.statements:
-            if stmt.effect == "Allow" and "*" in stmt.resources:
-                if any(a in ("*", "*:*") for a in stmt.actions):
-                    if principal.permission_boundary is None:
-                        return True
     return False
 
 
@@ -301,6 +329,12 @@ def trust_policy_allows_principal(
         return False
 
     ctx = dict(context or {})
+    lower_keys = {k.lower() for k in ctx}
+    if "aws:principalarn" not in lower_keys:
+        ctx["aws:PrincipalArn"] = caller_arn
+    if caller_account_id and "aws:principalaccount" not in lower_keys:
+        ctx["aws:PrincipalAccount"] = caller_account_id
+
     allowed = False
 
     for stmt in role.trust_policy.statements:
@@ -317,11 +351,16 @@ def trust_policy_allows_principal(
     return allowed
 
 
-def trust_policy_allows_service(role: Principal, service_principal: str) -> bool:
+def trust_policy_allows_service(
+    role: Principal,
+    service_principal: str,
+    context: dict[str, Any] | None = None,
+) -> bool:
     """Check whether a role's trust policy lets an AWS service (e.g., lambda.amazonaws.com) assume it."""
     if role.kind != "role" or role.trust_policy is None:
         return False
 
+    ctx = dict(context or {})
     allowed = False
     for stmt in role.trust_policy.statements:
         if not _statement_matches_action(stmt, "sts:AssumeRole"):
@@ -330,10 +369,27 @@ def trust_policy_allows_service(role: Principal, service_principal: str) -> bool
         svc_list: list[str] = []
         if isinstance(principals, dict):
             svc_list = _to_list(principals.get("Service"))
-        if any(match_action(p, service_principal) for p in svc_list):
-            if stmt.effect == "Deny":
-                return False
-            allowed = True
+        if not any(match_action(p, service_principal) for p in svc_list):
+            continue
+        if stmt.conditions and not conditions_match(stmt.conditions, context=ctx, effect=stmt.effect):
+            # Preserve Allow when only aws:SourceAccount/aws:SourceArn restricts same-account service calls
+            # unless caller explicitly supplied a mismatched context.
+            if stmt.effect == "Allow" and not ctx:
+                cond_keys = {
+                    k.lower()
+                    for kmap in stmt.conditions.values()
+                    if isinstance(kmap, dict)
+                    for k in kmap
+                }
+                if cond_keys <= {"aws:sourceaccount", "aws:sourcearn"}:
+                    pass
+                else:
+                    continue
+            else:
+                continue
+        if stmt.effect == "Deny":
+            return False
+        allowed = True
     return allowed
 
 

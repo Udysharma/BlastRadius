@@ -87,6 +87,82 @@ BUILTIN_AWS_MANAGED_POLICIES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents",
+                ],
+                "Resource": "*",
+            }
+        ],
+    },
+    "arn:aws:iam::aws:policy/AmazonEC2FullAccess": {
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Allow", "Action": "ec2:*", "Resource": "*"}],
+    },
+    "arn:aws:iam::aws:policy/AWSCloudFormationFullAccess": {
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Allow", "Action": "cloudformation:*", "Resource": "*"}],
+    },
+    "arn:aws:iam::aws:policy/AmazonECS_FullAccess": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["ecs:*", "iam:PassRole"],
+                "Resource": "*",
+            }
+        ],
+    },
+    "arn:aws:iam::aws:policy/AWSCodeBuildAdminAccess": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["codebuild:*", "iam:PassRole"],
+                "Resource": "*",
+            }
+        ],
+    },
+    "arn:aws:iam::aws:policy/AmazonSSMFullAccess": {
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Allow", "Action": "ssm:*", "Resource": "*"}],
+    },
+    "arn:aws:iam::aws:policy/AmazonSageMakerFullAccess": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["sagemaker:*", "iam:PassRole"],
+                "Resource": "*",
+            }
+        ],
+    },
+    "arn:aws:iam::aws:policy/AWSGlueConsoleFullAccess": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["glue:*", "iam:PassRole"],
+                "Resource": "*",
+            }
+        ],
+    },
+    "arn:aws:iam::aws:policy/SecurityAudit": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": ["iam:Get*", "iam:List*", "ec2:Describe*", "s3:Get*", "s3:List*"],
+                "Resource": "*",
+            }
+        ],
+    },
 }
 
 _ACCOUNT_RE = re.compile(r"arn:aws(?:-[a-z]+)?:[a-z0-9-]+:[a-z0-9-]*:(\d{12}):")
@@ -159,6 +235,13 @@ def _group_id(name: str) -> str:
     return f"group:{name}"
 
 
+def _normalize_principal_name(raw_name: str) -> str:
+    """Extract a bare IAM principal name if a full ARN is supplied."""
+    if raw_name.startswith("arn:") and "/" in raw_name:
+        return raw_name.split("/")[-1]
+    return raw_name
+
+
 def _detect_account_id(resources: list[dict[str, Any]], plan_data: dict[str, Any]) -> str:
     if isinstance(plan_data.get("account_id"), str) and plan_data["account_id"].isdigit():
         return plan_data["account_id"]
@@ -166,6 +249,8 @@ def _detect_account_id(resources: list[dict[str, Any]], plan_data: dict[str, Any
         vals = res.get("values") or {}
         for field in ("arn", "role_arn", "policy_arn", "assume_role_policy"):
             val = vals.get(field)
+            if isinstance(val, dict):
+                val = json.dumps(val)
             if isinstance(val, str):
                 acct = _extract_account_id(val)
                 if acct:
@@ -344,6 +429,7 @@ def parse_terraform_plan(plan_data: dict[str, Any]) -> Environment:
             role_name = vals.get("role")
             if not role_name:
                 continue
+            role_name = _normalize_principal_name(str(role_name))
             pid = _role_id(role_name)
             principal = env.principals.get(pid)
             if principal is None:
@@ -370,6 +456,7 @@ def parse_terraform_plan(plan_data: dict[str, Any]) -> Environment:
             user_name = vals.get("user")
             if not user_name:
                 continue
+            user_name = _normalize_principal_name(str(user_name))
             pid = _user_id(user_name)
             principal = env.principals.get(pid)
             if principal is None:
@@ -396,6 +483,7 @@ def parse_terraform_plan(plan_data: dict[str, Any]) -> Environment:
             group_name = vals.get("group")
             if not group_name:
                 continue
+            group_name = _normalize_principal_name(str(group_name))
             pid = _group_id(group_name)
             principal = env.principals.get(pid)
             if principal is None:
@@ -428,17 +516,34 @@ def parse_terraform_plan(plan_data: dict[str, Any]) -> Environment:
             if not resolved:
                 continue
             if rtype == "aws_iam_role_policy_attachment" and vals.get("role"):
-                pid = _role_id(vals["role"])
+                pid = _role_id(_normalize_principal_name(str(vals["role"])))
             elif rtype == "aws_iam_user_policy_attachment" and vals.get("user"):
-                pid = _user_id(vals["user"])
+                pid = _user_id(_normalize_principal_name(str(vals["user"])))
             elif rtype == "aws_iam_group_policy_attachment" and vals.get("group"):
-                pid = _group_id(vals["group"])
+                pid = _group_id(_normalize_principal_name(str(vals["group"])))
             else:
                 continue
             principal = env.principals.get(pid)
             if principal is not None:
-                # Attach a copy noting attachment source if helpful
                 if not any(p.arn == resolved.arn for p in principal.policies):
+                    principal.policies.append(resolved)
+
+        elif rtype == "aws_iam_policy_attachment":
+            # Legacy multi-target Terraform attachment resource
+            policy_arn = vals.get("policy_arn") or ""
+            resolved = _resolve_managed_policy(policy_arn, env)
+            if not resolved:
+                continue
+            target_pids: list[str] = []
+            for rname in vals.get("roles") or []:
+                target_pids.append(_role_id(_normalize_principal_name(str(rname))))
+            for uname in vals.get("users") or []:
+                target_pids.append(_user_id(_normalize_principal_name(str(uname))))
+            for gname in vals.get("groups") or []:
+                target_pids.append(_group_id(_normalize_principal_name(str(gname))))
+            for pid in target_pids:
+                principal = env.principals.get(pid)
+                if principal is not None and not any(p.arn == resolved.arn for p in principal.policies):
                     principal.policies.append(resolved)
 
         elif rtype == "aws_iam_group_membership":
